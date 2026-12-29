@@ -140,7 +140,8 @@ def load_config(path: Path) -> Config:
             if reader.fieldnames != ["code", "label_fr"]:
                 raise ConfigError("CSV: en-tête exact code,label_fr requis")
             products = tuple(Product(**row) for row in reader)
-        if not products or any(not re.fullmatch(r"\d{6}", p.code) or not p.label_fr.strip()
+        if not products or any(not isinstance(p.code, str) or not re.fullmatch(r"\d{6}", p.code)
+                               or not isinstance(p.label_fr, str) or not p.label_fr.strip()
                                for p in products):
             raise ConfigError("CSV: codes HS à six chiffres et libellés non vides requis")
         if len({p.code for p in products}) != len(products):

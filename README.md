@@ -127,8 +127,9 @@ stable par base, ou utiliser des bases séparées pour comparer HS et H6.
 Les valeurs commerciales sont en USD courants, les poids en kg. La quantité et
 la quantité alternative conservent leurs codes/abréviations d’unité et leurs
 indicateurs d’estimation. Une quantité dont l’unité officielle est absente,
-`-1` (N/A) ou `1` (No Quantity), devient `NULL` dans les données propres, même si
-le champ brut contient zéro. Les autres zéros sont conservés. Les valeurs
+`-1` (N/A, non spécifiée ou sans quantité), devient `NULL` dans les données propres,
+même si le champ brut contient zéro. Tout autre code inconnu du référentiel est
+rejeté. Les autres zéros sont conservés. Les valeurs
 `NULL` ne sont jamais remplacées par zéro ; les indicateurs booléens absents
 restent inconnus. `record_json` et la réponse brute gardent tous les autres
 champs du fournisseur, notamment les indicateurs d’agrégation/déclaration.

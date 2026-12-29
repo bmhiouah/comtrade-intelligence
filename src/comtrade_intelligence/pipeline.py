@@ -74,6 +74,14 @@ class References:
         if any(str(rows[c].get("isLeaf")) not in {"1", "True"} for c in codes):
             raise DataError(f"Produit non terminal dans {classification}; agrégation refusée")
 
+    def units(self, rows: list[dict]) -> None:
+        # This reference uses qtyCode, unlike the id field in other catalogues.
+        allowed = {x["qtyCode"] for x in self.get("QuantityUnits")["results"]}
+        for row in rows:
+            for field in ("qtyUnitCode", "altQtyUnitCode"):
+                if row.get(field) is not None and row[field] not in allowed:
+                    raise DataError("Code d’unité absent du référentiel officiel QuantityUnits")
+
 
 def ingest(cfg: Config, key: str | None, *, mode_override: str | None = None,
            refresh: bool = False, refresh_references: bool = False,
@@ -105,6 +113,7 @@ def ingest(cfg: Config, key: str | None, *, mode_override: str | None = None,
                 response = client.get(part.path(mode), params, authenticated=mode == "authenticated")
                 rid = store.raw(run_id, response, "trade", pid)
                 rows = normalize(response.body, part, mode, min(cfg.api.max_records, 500) if mode == "preview" else cfg.api.max_records)
+                refs.units(rows)
                 for classification in {r["classificationCode"] for r in rows}:
                     refs.products(classification, {r["cmdCode"] for r in rows if r["classificationCode"] == classification})
                 store.apply(pid, run_id, rid, rows)

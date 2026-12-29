@@ -14,6 +14,8 @@ def get_api_key(project: Path) -> str | None:
                 name, sep, value = line.partition("=")
                 if sep and name.strip() == "COMTRADE_API_KEY":
                     key = value.strip().strip("\"'")
+    if key and any(not 33 <= ord(c) <= 126 for c in key):
+        raise ValueError("Format de clé invalide; vérifier le fichier privé .env")
     return key or None
 
 
@@ -22,8 +24,8 @@ def configure_key(project: Path) -> None:
     if path.exists():
         raise ValueError(".env existe déjà: modifier ce fichier localement, sans l’écraser")
     key = getpass.getpass("Clé Comtrade (saisie masquée, jamais dans le chat): ").strip()
-    if not key or any(c.isspace() for c in key):
-        raise ValueError("Clé vide ou contenant des espaces")
+    if not key or any(not 33 <= ord(c) <= 126 for c in key):
+        raise ValueError("Clé vide ou format invalide")
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write("COMTRADE_API_KEY=" + key + "\n")

@@ -24,7 +24,7 @@ KEY_FIELDS = ("typeCode", "freqCode", "period", "reporterCode", "flowCode",
 FLAGS = ("isOriginalClassification", "isQtyEstimated", "isAltQtyEstimated",
          "isNetWgtEstimated", "isGrossWgtEstimated", "isReported", "isAggregate", "isLeaf")
 MEASURES = ("primaryValue", "cifvalue", "fobvalue", "netWgt", "grossWgt", "qty", "altQty")
-MISSING_UNIT_CODES = {-1, 1}  # official QuantityUnits: -1=N/A, 1=No Quantity
+MISSING_UNIT_CODES = {-1}  # official QuantityUnits: N/A, not specified or no quantity
 
 
 def canonical(value: Any) -> str:

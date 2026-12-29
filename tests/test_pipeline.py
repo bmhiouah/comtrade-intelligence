@@ -16,7 +16,7 @@ from unittest.mock import patch
 from comtrade_intelligence.client import ApiError, AuthenticationError, Client, Response, retry_after
 from comtrade_intelligence.config import ApiConfig, ConfigError, Partition, load_config
 from comtrade_intelligence.normalize import DataError, TruncationError, normalize
-from comtrade_intelligence.pipeline import ingest
+from comtrade_intelligence.pipeline import References, ingest
 from comtrade_intelligence.secrets import get_api_key
 from comtrade_intelligence.store import Store
 
@@ -49,7 +49,7 @@ class NormalizeTests(unittest.TestCase):
         self.assertIsNone(r["fobvalue"])
         self.assertTrue(r["isNetWgtEstimated"])
         self.assertFalse(r["qty_missing_unit"])
-        for unit in [-1, 1, None]:
+        for unit in [-1, None]:
             r = normalize(body([observation(qtyUnitCode=unit)]), PART, "authenticated", 500)[0]
             self.assertIsNone(r["qty"])
             self.assertTrue(r["qty_missing_unit"])
@@ -206,6 +206,11 @@ class ClientTests(unittest.TestCase):
         self.assertNotIn("synthetic-test-key", requests[0].full_url)
         self.assertIsNone(requests[1].get_header("Ocp-apim-subscription-key"))
 
+    def test_malformed_credential_rejected_without_echo(self):
+        with self.assertRaises(AuthenticationError) as e:
+            Client(ApiConfig(), "synthetic-secret\nheader", lambda: 0)
+        self.assertNotIn("synthetic-secret", str(e.exception))
+
     def test_auth_errors_are_not_retried_or_echoed(self):
         for status in [401, 403]:
             calls = []
@@ -276,7 +281,8 @@ class ConfigTests(unittest.TestCase):
                 with self.assertRaises(ConfigError):
                     load_config(root / "energy.toml")
             (root / "energy.toml").write_text(source)
-            for csv in ['code,label_fr\n27,Chapitre\n', 'code,label_fr\n270900,A\n270900,B\n', 'wrong,header\n']:
+            for csv in ['code,label_fr\n27,Chapitre\n', 'code,label_fr\n270900,A\n270900,B\n',
+                        'wrong,header\n', 'code,label_fr\n270900\n']:
                 (root / "energy_products.csv").write_text(csv)
                 with self.assertRaises(ConfigError):
                     load_config(root / "energy.toml")
@@ -308,7 +314,7 @@ class PipelineTests(unittest.TestCase):
                         raise ApiError("synthetic transport failure")
                     return Response("https://comtradeapi.un.org" + path, body(), datetime.now(UTC).isoformat())
 
-            with patch("comtrade_intelligence.pipeline.References.validate"), patch("comtrade_intelligence.pipeline.References.products"):
+            with patch("comtrade_intelligence.pipeline.References.validate"), patch("comtrade_intelligence.pipeline.References.products"), patch("comtrade_intelligence.pipeline.References.units"):
                 first = ingest(cfg, "synthetic-key", client_factory=FakeClient)
                 second = ingest(cfg, "synthetic-key", client_factory=FakeClient)
                 self.assertEqual((first.completed, second.skipped, len(calls)), (1, 1, 1))
@@ -345,6 +351,18 @@ class PipelineTests(unittest.TestCase):
                 self.assertEqual(db.execute("SELECT count(*) FROM current_records").fetchone()[0], 0)
                 self.assertEqual(db.execute("SELECT state FROM raw_responses").fetchone()[0], "rejected")
                 self.assertEqual(db.execute("SELECT status FROM checkpoints").fetchone()[0], "failed")
+
+
+class ReferenceTests(unittest.TestCase):
+    def test_official_quantity_catalogue_uses_qtycode(self):
+        refs = References(None, None, "synthetic-run")
+        refs.loaded["QuantityUnits"] = {"results": [
+            {"qtyCode": -1, "qtyAbbr": "N/A"}, {"qtyCode": 8, "qtyAbbr": "kg"},
+            {"qtyCode": 3, "qtyAbbr": "1000 kWh"},
+        ]}
+        refs.units([observation(), observation(qtyUnitCode=-1), observation(qtyUnitCode=3)])
+        with self.assertRaises(DataError):
+            refs.units([observation(qtyUnitCode=1)])
 
 
 if __name__ == "__main__":
