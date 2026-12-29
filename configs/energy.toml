@@ -1,0 +1,19 @@
+name = "france-energy-2023"
+database = "../data/comtrade.sqlite3"
+products_csv = "energy_products.csv"
+# HS = nomenclature déclarée. La révision effective (par ex. H6) reste dans chaque ligne.
+classification = "HS"
+frequency = "A"
+periods = ["2023"]
+reporters = [251]
+partners = [0]
+flows = ["M", "X"]
+
+[api]
+mode = "auto"
+max_records = 500
+min_interval_seconds = 36.0
+max_attempts = 4
+timeout_seconds = 60.0
+daily_request_budget = 450
+max_partitions = 100
