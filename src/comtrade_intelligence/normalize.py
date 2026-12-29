@@ -1,0 +1,116 @@
+"""Validate the complete response before changing any clean observations."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+from typing import Any
+
+from .config import Partition
+
+
+class DataError(ValueError):
+    pass
+
+
+class TruncationError(DataError):
+    pass
+
+
+KEY_FIELDS = ("typeCode", "freqCode", "period", "reporterCode", "flowCode",
+              "partnerCode", "partner2Code", "classificationCode", "cmdCode",
+              "customsCode", "motCode", "mosCode")
+FLAGS = ("isOriginalClassification", "isQtyEstimated", "isAltQtyEstimated",
+         "isNetWgtEstimated", "isGrossWgtEstimated", "isReported", "isAggregate", "isLeaf")
+MEASURES = ("primaryValue", "cifvalue", "fobvalue", "netWgt", "grossWgt", "qty", "altQty")
+MISSING_UNIT_CODES = {-1, 1}  # official QuantityUnits: -1=N/A, 1=No Quantity
+
+
+def canonical(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+
+
+def digest(value: bytes | str) -> str:
+    return hashlib.sha256(value.encode() if isinstance(value, str) else value).hexdigest()
+
+
+def _number(value: Any, field: str) -> int | float | None:
+    if value is None:
+        return None
+    if type(value) not in {int, float} or not math.isfinite(value) or value < 0:
+        raise DataError(f"Mesure invalide: {field}")
+    return value
+
+
+def _int(value: Any, field: str) -> int:
+    if type(value) is int:
+        return value
+    if isinstance(value, str) and value.lstrip("-").isdigit():
+        return int(value)
+    raise DataError(f"Code entier absent ou invalide: {field}")
+
+
+def normalize(body: bytes, partition: Partition, mode: str, cap: int) -> list[dict]:
+    try:
+        payload = json.loads(body)
+    except (ValueError, UnicodeError):
+        raise DataError("Réponse JSON illisible") from None
+    if not isinstance(payload, dict) or payload.get("error") not in (None, ""):
+        raise DataError("L’API a renvoyé une erreur ou une enveloppe invalide")
+    rows = payload.get("data")
+    count = payload.get("count")
+    if not isinstance(rows, list) or type(count) is not int or count < 0:
+        raise DataError("Champs data/count absents ou invalides")
+    if len(rows) >= cap or count >= cap or count > len(rows):
+        raise TruncationError("Réponse potentiellement tronquée: partition minimale déjà atteinte; aucune écriture propre")
+    if count != len(rows):
+        raise DataError("Le nombre annoncé diffère du nombre de lignes reçues")
+    clean, seen = [], set()
+    for row in rows:
+        if not isinstance(row, dict):
+            raise DataError("Observation non structurée")
+        r = dict(row)
+        for field in KEY_FIELDS:
+            if r.get(field) is None:
+                raise DataError(f"Dimension requise absente: {field}")
+        for field in ["reporterCode", "partnerCode", "partner2Code", "motCode"]:
+            r[field] = _int(r[field], field)
+        for field in ["period", "cmdCode", "mosCode", "customsCode"]:
+            r[field] = str(r[field])
+        expected = dict(typeCode="C", freqCode=partition.frequency, period=partition.period,
+                        reporterCode=partition.reporter, partnerCode=partition.partner,
+                        flowCode=partition.flow, cmdCode=partition.product,
+                        partner2Code=0, customsCode="C00", motCode=0, mosCode="0")
+        if any(r[k] != v for k, v in expected.items()):
+            raise DataError("L’API a renvoyé une observation hors des filtres demandés")
+        if r["classificationCode"] not in {"H0", "H1", "H2", "H3", "H4", "H5", "H6"}:
+            raise DataError("Révision HS effective inconnue")
+        if partition.classification != "HS" and r["classificationCode"] != partition.classification:
+            raise DataError("Révision HS différente de celle demandée")
+        for field in FLAGS:
+            if r.get(field) is not None and type(r[field]) is not bool:
+                raise DataError(f"Indicateur booléen invalide: {field}")
+        for field in MEASURES:
+            r[field] = _number(r.get(field), field)
+        for field in ["qtyUnitCode", "altQtyUnitCode"]:
+            if r.get(field) is not None:
+                r[field] = _int(r[field], field)
+        r["qty_missing_unit"] = r.get("qtyUnitCode") in MISSING_UNIT_CODES or r.get("qtyUnitCode") is None
+        r["alt_qty_missing_unit"] = r.get("altQtyUnitCode") in MISSING_UNIT_CODES or r.get("altQtyUnitCode") is None
+        # Raw quantities remain in raw_responses; a quantity without a valid unit
+        # is unavailable even if the API's numeric placeholder equals zero.
+        if r["qty_missing_unit"]:
+            r["qty"] = None
+        if r["alt_qty_missing_unit"]:
+            r["altQty"] = None
+        key_json = canonical([mode] + [r[k] for k in KEY_FIELDS])
+        if key_json in seen:
+            raise DataError("Clé commerciale en double dans une même réponse")
+        seen.add(key_json)
+        r["access_mode"] = mode
+        r["trade_key"] = digest(key_json)
+        r["key_json"] = key_json
+        r["record_hash"] = digest(canonical(r))
+        clean.append(r)
+    return clean

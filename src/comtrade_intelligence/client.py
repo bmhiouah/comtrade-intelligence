@@ -50,9 +50,9 @@ def retry_after(value: str | None, now: datetime | None = None) -> float:
 
 class Client:
     def __init__(self, api: ApiConfig, key: str | None, reserve: Callable[[], float],
-                 opener: Callable = urllib.request.urlopen, sleep: Callable = time.sleep):
+                 opener: Callable | None = None, sleep: Callable = time.sleep):
         self.api, self._key, self._reserve = api, key, reserve
-        self._open, self._sleep = opener, sleep
+        self._open, self._sleep = opener or official_opener(), sleep
 
     def get(self, path: str, params: dict | None = None, authenticated: bool = False) -> Response:
         if not path.startswith(("/public/v1/", "/data/v1/", REFERENCE_PATH)):

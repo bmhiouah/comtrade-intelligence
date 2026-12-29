@@ -1,0 +1,210 @@
+"""SQLite: immutable raw responses, historical versions and atomic partition snapshots."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import time
+import uuid
+from datetime import UTC, datetime
+from pathlib import Path
+
+from .client import ApiError, Response
+from .normalize import canonical, digest
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS schema_version (version INTEGER PRIMARY KEY CHECK(version = 1));
+INSERT OR IGNORE INTO schema_version VALUES (1);
+CREATE TABLE IF NOT EXISTS runs (
+ id TEXT PRIMARY KEY, started_at TEXT NOT NULL, finished_at TEXT,
+ mode TEXT NOT NULL, config_json TEXT NOT NULL, status TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS partitions (id TEXT PRIMARY KEY, mode TEXT NOT NULL, request_json TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS raw_responses (
+ id INTEGER PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id),
+ partition_id TEXT REFERENCES partitions(id), kind TEXT NOT NULL,
+ url TEXT NOT NULL, fetched_at TEXT NOT NULL, http_status INTEGER NOT NULL,
+ body_sha256 TEXT NOT NULL, body BLOB NOT NULL, state TEXT NOT NULL DEFAULT 'pending'
+);
+CREATE TABLE IF NOT EXISTS checkpoints (
+ partition_id TEXT PRIMARY KEY REFERENCES partitions(id), status TEXT NOT NULL,
+ run_id TEXT NOT NULL REFERENCES runs(id), response_id INTEGER REFERENCES raw_responses(id),
+ row_count INTEGER, updated_at TEXT NOT NULL, error_code TEXT
+);
+CREATE TABLE IF NOT EXISTS trade_versions (
+ id INTEGER PRIMARY KEY, trade_key TEXT NOT NULL, record_hash TEXT NOT NULL,
+ record_json TEXT NOT NULL, first_response_id INTEGER NOT NULL REFERENCES raw_responses(id),
+ UNIQUE(trade_key, record_hash)
+);
+CREATE TABLE IF NOT EXISTS response_rows (
+ response_id INTEGER NOT NULL REFERENCES raw_responses(id),
+ version_id INTEGER NOT NULL REFERENCES trade_versions(id),
+ PRIMARY KEY(response_id, version_id)
+);
+CREATE TABLE IF NOT EXISTS current_records (
+ trade_key TEXT PRIMARY KEY, partition_id TEXT NOT NULL REFERENCES partitions(id),
+ version_id INTEGER NOT NULL REFERENCES trade_versions(id),
+ response_id INTEGER NOT NULL REFERENCES raw_responses(id)
+);
+CREATE TABLE IF NOT EXISTS reference_snapshots (
+ name TEXT NOT NULL, response_id INTEGER NOT NULL REFERENCES raw_responses(id),
+ PRIMARY KEY(name, response_id)
+);
+CREATE TABLE IF NOT EXISTS request_slots (id INTEGER PRIMARY KEY, reserved_at REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_slots_time ON request_slots(reserved_at);
+CREATE INDEX IF NOT EXISTS idx_current_partition ON current_records(partition_id);
+CREATE VIEW IF NOT EXISTS current_trades AS
+SELECT c.trade_key, c.partition_id, c.version_id, c.response_id,
+ r.fetched_at, r.url AS source_url,
+ json_extract(v.record_json, '$.access_mode') AS access_mode,
+ json_extract(v.record_json, '$.typeCode') AS type_code,
+ json_extract(v.record_json, '$.freqCode') AS frequency,
+ json_extract(v.record_json, '$.period') AS period,
+ json_extract(v.record_json, '$.classificationCode') AS classification,
+ json_extract(v.record_json, '$.classificationSearchCode') AS classification_search,
+ json_extract(v.record_json, '$.isOriginalClassification') AS is_original_classification,
+ json_extract(v.record_json, '$.reporterCode') AS reporter_code,
+ json_extract(v.record_json, '$.partnerCode') AS partner_code,
+ json_extract(v.record_json, '$.partner2Code') AS partner2_code,
+ json_extract(v.record_json, '$.flowCode') AS flow,
+ json_extract(v.record_json, '$.cmdCode') AS product_code,
+ json_extract(v.record_json, '$.customsCode') AS customs_code,
+ json_extract(v.record_json, '$.motCode') AS transport_code,
+ json_extract(v.record_json, '$.mosCode') AS supply_code,
+ json_extract(v.record_json, '$.primaryValue') AS primary_value_usd,
+ json_extract(v.record_json, '$.cifvalue') AS cif_value_usd,
+ json_extract(v.record_json, '$.fobvalue') AS fob_value_usd,
+ json_extract(v.record_json, '$.netWgt') AS net_weight_kg,
+ json_extract(v.record_json, '$.grossWgt') AS gross_weight_kg,
+ json_extract(v.record_json, '$.qty') AS quantity,
+ json_extract(v.record_json, '$.qtyUnitCode') AS quantity_unit_code,
+ json_extract(v.record_json, '$.qtyUnitAbbr') AS quantity_unit,
+ json_extract(v.record_json, '$.altQty') AS alt_quantity,
+ json_extract(v.record_json, '$.altQtyUnitCode') AS alt_quantity_unit_code,
+ json_extract(v.record_json, '$.altQtyUnitAbbr') AS alt_quantity_unit,
+ json_extract(v.record_json, '$.qty_missing_unit') AS quantity_missing_unit,
+ json_extract(v.record_json, '$.alt_qty_missing_unit') AS alt_quantity_missing_unit,
+ json_extract(v.record_json, '$.isQtyEstimated') AS quantity_estimated,
+ json_extract(v.record_json, '$.isAltQtyEstimated') AS alt_quantity_estimated,
+ json_extract(v.record_json, '$.isNetWgtEstimated') AS net_weight_estimated,
+ json_extract(v.record_json, '$.isGrossWgtEstimated') AS gross_weight_estimated,
+ json_extract(v.record_json, '$.isReported') AS is_reported,
+ json_extract(v.record_json, '$.isAggregate') AS is_aggregate,
+ v.record_json
+FROM current_records c JOIN trade_versions v ON v.id=c.version_id
+JOIN raw_responses r ON r.id=c.response_id;
+"""
+
+
+def now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+class Store:
+    def __init__(self, path: Path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(path, timeout=30)
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA foreign_keys=ON")
+        self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.execute("PRAGMA synchronous=FULL")
+        self.db.executescript(SCHEMA)
+
+    def close(self) -> None:
+        self.db.close()
+
+    def start_run(self, mode: str, config: str) -> str:
+        run_id = str(uuid.uuid4())
+        with self.db:
+            self.db.execute("INSERT INTO runs VALUES (?, ?, NULL, ?, ?, 'running')",
+                            (run_id, now(), mode, config))
+        return run_id
+
+    def finish_run(self, run_id: str, status: str) -> None:
+        with self.db:
+            self.db.execute("UPDATE runs SET finished_at=?,status=? WHERE id=?", (now(), status, run_id))
+
+    def partition(self, mode: str, path: str, params: dict) -> str:
+        spec = canonical({"mode": mode, "path": path, "params": params})
+        pid = digest(spec)
+        with self.db:
+            self.db.execute("INSERT OR IGNORE INTO partitions VALUES (?, ?, ?)", (pid, mode, spec))
+        return pid
+
+    def completed(self, pid: str) -> bool:
+        row = self.db.execute("SELECT status FROM checkpoints WHERE partition_id=?", (pid,)).fetchone()
+        return row is not None and row[0] == "complete"
+
+    def reserve_request(self, interval: float, budget: int) -> float:
+        current = time.time()
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            last = self.db.execute("SELECT max(reserved_at) FROM request_slots").fetchone()[0]
+            reserved = max(current, (last or 0) + interval)
+            day = datetime.fromtimestamp(reserved, UTC).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+            count = self.db.execute("SELECT count(*) FROM request_slots WHERE reserved_at>=? AND reserved_at<?",
+                                    (day, day + 86400)).fetchone()[0]
+            if count >= budget:
+                raise ApiError("Budget quotidien local atteint; reprendre demain ou revoir le périmètre")
+            self.db.execute("INSERT INTO request_slots(reserved_at) VALUES (?)", (reserved,))
+        return max(0.0, reserved - current)
+
+    def raw(self, run_id: str, response: Response, kind: str, pid: str | None = None) -> int:
+        with self.db:
+            cur = self.db.execute("""INSERT INTO raw_responses
+                (run_id,partition_id,kind,url,fetched_at,http_status,body_sha256,body)
+                VALUES (?,?,?,?,?,?,?,?)""", (run_id, pid, kind, response.url, response.fetched_at,
+                                               response.status, digest(response.body), response.body))
+        return cur.lastrowid
+
+    def checkpoint(self, pid: str, run_id: str, status: str, response_id: int | None = None,
+                   count: int | None = None, error: str | None = None) -> None:
+        self.db.execute("INSERT OR REPLACE INTO checkpoints VALUES (?,?,?,?,?,?,?)",
+                        (pid, status, run_id, response_id, count, now(), error))
+
+    def apply(self, pid: str, run_id: str, response_id: int, records: list[dict]) -> None:
+        # All inserts, removals, response state and the completion checkpoint share
+        # one transaction. Even a validated empty response replaces the old snapshot.
+        with self.db:
+            self.db.execute("DELETE FROM current_records WHERE partition_id=?", (pid,))
+            for r in records:
+                self.db.execute("""INSERT OR IGNORE INTO trade_versions
+                   (trade_key,record_hash,record_json,first_response_id) VALUES (?,?,?,?)""",
+                                (r["trade_key"], r["record_hash"], canonical(r), response_id))
+                vid = self.db.execute("SELECT id FROM trade_versions WHERE trade_key=? AND record_hash=?",
+                                      (r["trade_key"], r["record_hash"])).fetchone()[0]
+                # A second selector owning the same natural key is rejected rather
+                # than silently keeping overlapping/stale snapshots.
+                self.db.execute("INSERT INTO current_records VALUES (?,?,?,?)",
+                                (r["trade_key"], pid, vid, response_id))
+                self.db.execute("INSERT INTO response_rows VALUES (?,?)", (response_id, vid))
+            self.db.execute("UPDATE raw_responses SET state='accepted' WHERE id=?", (response_id,))
+            self.checkpoint(pid, run_id, "complete", response_id, len(records))
+
+    def failed(self, pid: str, run_id: str, error: str, response_id: int | None) -> None:
+        with self.db:
+            if response_id:
+                self.db.execute("UPDATE raw_responses SET state='rejected' WHERE id=?", (response_id,))
+            self.checkpoint(pid, run_id, "failed", response_id, error=error)
+
+    def reference(self, name: str, run_id: str, response: Response) -> dict:
+        rid = self.raw(run_id, response, "reference")
+        try:
+            p = json.loads(response.body)
+            if not isinstance(p, dict) or not isinstance(p.get("results"), list):
+                raise ValueError
+            if p.get("more"):
+                raise ValueError
+        except (ValueError, UnicodeError):
+            with self.db:
+                self.db.execute("UPDATE raw_responses SET state='rejected' WHERE id=?", (rid,))
+            raise ApiError(f"Référentiel {name} invalide ou incomplet") from None
+        with self.db:
+            self.db.execute("INSERT INTO reference_snapshots VALUES (?,?)", (name, rid))
+            self.db.execute("UPDATE raw_responses SET state='accepted' WHERE id=?", (rid,))
+        return p
+
+    def cached_reference(self, name: str) -> dict | None:
+        row = self.db.execute("""SELECT r.body FROM reference_snapshots s
+           JOIN raw_responses r ON r.id=s.response_id WHERE s.name=? ORDER BY r.id DESC LIMIT 1""", (name,)).fetchone()
+        return json.loads(row[0]) if row else None
