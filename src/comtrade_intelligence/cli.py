@@ -8,6 +8,7 @@ import json
 import logging
 import sqlite3
 import sys
+from contextlib import closing
 from dataclasses import asdict
 from pathlib import Path
 
@@ -68,7 +69,7 @@ def main(argv: list[str] | None = None) -> int:
                             refresh_references=args.refresh_references)
             print(json.dumps(asdict(result), ensure_ascii=False, indent=2))
         elif args.command == "status":
-            with read_db(cfg.database) as db:
+            with closing(read_db(cfg.database)) as db:
                 print(json.dumps({"database": str(cfg.database),
                                   "observations": [dict(r) for r in db.execute("SELECT access_mode,count(*) AS count FROM current_trades GROUP BY access_mode")],
                                   "checkpoints": [dict(r) for r in db.execute("SELECT p.mode,c.status,count(*) AS count FROM checkpoints c JOIN partitions p ON p.id=c.partition_id GROUP BY p.mode,c.status")],
@@ -78,7 +79,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "export":
             if args.output.exists():
                 raise ConfigError("Export existant: choisir un autre chemin pour le préserver")
-            with read_db(cfg.database) as db:
+            with closing(read_db(cfg.database)) as db:
                 cur = db.execute("SELECT * FROM current_trades WHERE access_mode=? ORDER BY period,reporter_code,product_code,flow", (args.mode,))
                 with args.output.open("x", encoding="utf-8", newline="") as f:
                     writer = csv.writer(f)

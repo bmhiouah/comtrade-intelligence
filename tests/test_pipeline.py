@@ -9,13 +9,14 @@ import tempfile
 import unittest
 import urllib.error
 from dataclasses import replace
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
 from comtrade_intelligence.client import ApiError, AuthenticationError, Client, Response, retry_after
 from comtrade_intelligence.config import ApiConfig, ConfigError, Partition, load_config
-from comtrade_intelligence.normalize import DataError, TruncationError, normalize
+from comtrade_intelligence.normalize import DataError, TruncationError, normalize, canonical, digest
 from comtrade_intelligence.pipeline import References, ingest
 from comtrade_intelligence.secrets import get_api_key
 from comtrade_intelligence.store import Store
@@ -168,6 +169,17 @@ class StoreTests(unittest.TestCase):
             self.store.apply(other_pid, self.run, rid, normalize(body(), PART, "authenticated", 500))
         self.assertEqual(self.count("current_records"), 1)
         self.assertFalse(self.store.completed(other_pid))
+
+    def test_partition_identity_ignores_cap_and_reuses_legacy_ids(self):
+        params = PART.params("authenticated", 500)
+        self.assertEqual(self.pid, self.store.partition("authenticated", PART.path("authenticated"), params | {"maxRecords": 1000}))
+        self.assertEqual(self.pid, self.store.partition("authenticated", PART.path("authenticated"), params | {"includeDesc": "false"}))
+        legacy_params = params | {"reporterCode": 842}
+        legacy_spec = canonical({"mode": "authenticated", "path": PART.path("authenticated"), "params": legacy_params})
+        legacy_id = digest(legacy_spec)
+        with self.store.db:
+            self.store.db.execute("INSERT INTO partitions VALUES (?,?,?)", (legacy_id, "authenticated", legacy_spec))
+        self.assertEqual(legacy_id, self.store.partition("authenticated", PART.path("authenticated"), legacy_params | {"maxRecords": 2000}))
 
     def test_rate_limit_and_budget_persist_between_connections(self):
         self.assertAlmostEqual(self.store.reserve_request(36, 2), 0, delta=0.1)
@@ -323,15 +335,45 @@ class PipelineTests(unittest.TestCase):
                 fail[0] = True
                 with self.assertRaises(ApiError):
                     ingest(cfg, "synthetic-key", refresh=True, client_factory=FakeClient)
-                with sqlite3.connect(cfg.database) as db:
+                with closing(sqlite3.connect(cfg.database)) as db:
                     self.assertEqual(db.execute("SELECT count(*) FROM current_trades").fetchone()[0], 1)
                     self.assertEqual(db.execute("SELECT status FROM checkpoints").fetchone()[0], "failed")
                 fail[0] = False
                 fourth = ingest(cfg, "synthetic-key", client_factory=FakeClient)
                 self.assertEqual(fourth.completed, 1)
-            with sqlite3.connect(cfg.database) as db:
+            with closing(sqlite3.connect(cfg.database)) as db:
                 self.assertEqual(db.execute("SELECT count(*) FROM trade_versions").fetchone()[0], 1)
                 self.assertEqual(db.execute("SELECT count(*) FROM current_trades").fetchone()[0], 1)
+
+    def test_cap_change_refreshes_same_partition_with_nonempty_and_empty_response(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cfg = replace(load_config(PROJECT / "configs/energy.toml"), database=Path(directory) / "test.db")
+            cfg = replace(cfg, flows=("M",), products=(cfg.products[1],))
+            response_rows = [[observation()]]
+
+            class FakeClient:
+                def __init__(self, *args):
+                    pass
+
+                def get(self, path, params, authenticated):
+                    return Response("official", body(response_rows[0]), "now")
+
+            with patch("comtrade_intelligence.pipeline.References.validate"), patch("comtrade_intelligence.pipeline.References.products"), patch("comtrade_intelligence.pipeline.References.units"):
+                ingest(cfg, "synthetic-key", client_factory=FakeClient)
+                cfg = replace(cfg, api=replace(cfg.api, max_records=1000))
+                result = ingest(cfg, "synthetic-key", refresh=True, client_factory=FakeClient)
+                self.assertEqual(result.records_received, 1)
+                with closing(sqlite3.connect(cfg.database)) as db:
+                    self.assertEqual(db.execute("SELECT count(*) FROM current_records").fetchone()[0], 1)
+                response_rows[0] = []
+                cfg = replace(cfg, api=replace(cfg.api, max_records=2000))
+                result = ingest(cfg, "synthetic-key", refresh=True, client_factory=FakeClient)
+                self.assertEqual(result.records_received, 0)
+            with closing(sqlite3.connect(cfg.database)) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM partitions").fetchone()[0], 1)
+                self.assertEqual(db.execute("SELECT count(*) FROM current_records").fetchone()[0], 0)
+                self.assertEqual(db.execute("SELECT count(*) FROM trade_versions").fetchone()[0], 1)
+                self.assertEqual(db.execute("SELECT row_count FROM checkpoints").fetchone()[0], 0)
 
     def test_truncated_response_preserved_but_never_checkpointed_complete(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -347,7 +389,7 @@ class PipelineTests(unittest.TestCase):
 
             with patch("comtrade_intelligence.pipeline.References.validate"), self.assertRaises(TruncationError):
                 ingest(cfg, "synthetic-key", client_factory=FakeClient)
-            with sqlite3.connect(cfg.database) as db:
+            with closing(sqlite3.connect(cfg.database)) as db:
                 self.assertEqual(db.execute("SELECT count(*) FROM current_records").fetchone()[0], 0)
                 self.assertEqual(db.execute("SELECT state FROM raw_responses").fetchone()[0], "rejected")
                 self.assertEqual(db.execute("SELECT status FROM checkpoints").fetchone()[0], "failed")

@@ -125,10 +125,29 @@ class Store:
             self.db.execute("UPDATE runs SET finished_at=?,status=? WHERE id=?", (now(), status, run_id))
 
     def partition(self, mode: str, path: str, params: dict) -> str:
-        spec = canonical({"mode": mode, "path": path, "params": params})
-        pid = digest(spec)
+        spec = {"mode": mode, "path": path, "params": params}
+
+        def selection(value: dict) -> str:
+            # Retrieval options do not change the business selection. Exact
+            # request URLs remain archived separately for each raw response.
+            return canonical(value | {"params": {k: v for k, v in value["params"].items()
+                                                 if k not in {"maxRecords", "includeDesc"}}})
+
+        identity = selection(spec)
+        pid = digest(identity)
+        if self.db.execute("SELECT 1 FROM partitions WHERE id=?", (pid,)).fetchone():
+            return pid
+        # Compatibility with the initial schema: reuse a legacy partition ID
+        # rather than orphaning its snapshots/checkpoints during a cap change.
+        matches = [row["id"] for row in self.db.execute(
+            "SELECT id,request_json FROM partitions WHERE mode=?", (mode,))
+                   if selection(json.loads(row["request_json"])) == identity]
+        if len(matches) > 1:
+            raise ApiError("Plusieurs anciennes partitions recouvrent la même sélection; préserver la base et réconcilier les archives avant reprise")
+        if matches:
+            return matches[0]
         with self.db:
-            self.db.execute("INSERT OR IGNORE INTO partitions VALUES (?, ?, ?)", (pid, mode, spec))
+            self.db.execute("INSERT INTO partitions VALUES (?, ?, ?)", (pid, mode, canonical(spec)))
         return pid
 
     def completed(self, pid: str) -> bool:

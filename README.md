@@ -116,6 +116,10 @@ python -m comtrade_intelligence ingest --refresh
 python -m comtrade_intelligence ingest --refresh --refresh-references
 ```
 
+Modifier `max_records` change le plafond de transport, sans créer une nouvelle
+partition métier. Les identifiants des premières bases restent compatibles ;
+chaque URL réellement appelée reste dans la provenance brute.
+
 Une relance sans changement conserve une seule observation et une seule version
 de contenu ; `--refresh` ajoute une preuve brute et une nouvelle association de
 provenance. Une partition devenue vide retire les observations courantes de
