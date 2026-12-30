@@ -9,3 +9,8 @@ dist/
 data/*
 !data/.gitkeep
 .DS_Store
+# Existing comparison/presentation work is preserved locally, outside this repository's scope.
+/Comparatif-projets-IA.xlsx
+/outputs/
+/Videos partage/
+/Presentation_projets*.mp4

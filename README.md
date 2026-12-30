@@ -6,8 +6,9 @@ Le même code servira ensuite à l’agriculture et aux métaux en changeant les
 fichiers de configuration. Les questions analytiques et graphiques viendront
 après validation des données.
 
-Le projet reste dans un sous-dossier pour préserver les classeurs et vidéos déjà
-présents dans le dossier parent. Aucune dépendance d’exécution hors bibliothèque
+Le code, les configurations, la base et l’historique Git sont directement dans le
+dossier du projet. Les anciens classeurs et présentations éventuellement présents
+sont préservés et exclus de Git. Aucune dépendance d’exécution hors bibliothèque
 standard Python ; Python 3.11 ou plus récent.
 
 ## Démarrage
