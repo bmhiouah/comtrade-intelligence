@@ -147,7 +147,7 @@ class Store:
         if matches:
             return matches[0]
         with self.db:
-            self.db.execute("INSERT INTO partitions VALUES (?, ?, ?)", (pid, mode, canonical(spec)))
+            self.db.execute("INSERT OR IGNORE INTO partitions VALUES (?, ?, ?)", (pid, mode, canonical(spec)))
         return pid
 
     def completed(self, pid: str) -> bool:
