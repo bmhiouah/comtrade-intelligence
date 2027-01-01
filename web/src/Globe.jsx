@@ -1,0 +1,133 @@
+import React, { useEffect, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { countryName, isGeoNode, money, usableLinks } from './format.js';
+
+const LIMIT = 120;
+let mapPromise;
+function loadMap() {
+  return mapPromise ||= fetch('/countries.geojson').then(r => { if(!r.ok) throw new Error('Fond cartographique indisponible'); return r.json(); }).catch(e => { mapPromise = null; throw e; });
+}
+const vector = (lat, lon, radius = 1) => new THREE.Vector3(radius * Math.cos(lat * Math.PI / 180) * Math.cos(lon * Math.PI / 180), radius * Math.sin(lat * Math.PI / 180), -radius * Math.cos(lat * Math.PI / 180) * Math.sin(lon * Math.PI / 180));
+const featureISO = f => [f.properties.ISO_A3, f.properties.ADM0_A3, f.properties.SOV_A3].filter(v => v && v !== '-99');
+const polygons = feature => feature.geometry.type === 'Polygon' ? [feature.geometry.coordinates] : feature.geometry.type === 'MultiPolygon' ? feature.geometry.coordinates : [];
+
+function unwrapped(ring) {
+  let prev = ring[0][0];
+  return ring.map(([longitude, lat]) => {
+    let lon = longitude;
+    while (lon - prev > 180) lon -= 360;
+    while (lon - prev < -180) lon += 360;
+    prev = lon; return [lon, lat];
+  });
+}
+
+function drawMap(geo, activeISO, selectedISO) {
+  const canvas = document.createElement('canvas'); canvas.width = 2048; canvas.height = 1024;
+  const ctx = canvas.getContext('2d'); ctx.fillStyle = '#163d4b'; ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.strokeStyle = 'rgba(130,179,183,.10)'; ctx.lineWidth = 1;
+  for(let lon=-180;lon<=180;lon+=30) { const x=(lon+180)/360*canvas.width;ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,canvas.height);ctx.stroke(); }
+  for(let lat=-60;lat<=60;lat+=30) { const y=(90-lat)/180*canvas.height;ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(canvas.width,y);ctx.stroke(); }
+  for(const f of geo.features) {
+    const isSelected = featureISO(f).includes(selectedISO), isActive = featureISO(f).some(iso => activeISO.has(iso));
+    ctx.fillStyle = isSelected ? '#e9be7e' : isActive ? '#7ab6ac' : '#8daaa7';
+    ctx.strokeStyle = '#345c63'; ctx.lineWidth = .75;
+    for(const polygon of polygons(f)) {
+      const rings = polygon.map(unwrapped);
+      for(const shift of [-360,0,360]) {
+        ctx.beginPath();
+        for(const ring of rings) {
+          ring.forEach(([lon,lat],i) => {const x=(lon+shift+180)/360*canvas.width, y=(90-lat)/180*canvas.height; i ? ctx.lineTo(x,y) : ctx.moveTo(x,y);});ctx.closePath();
+        }
+        ctx.fill('evenodd');ctx.stroke();
+      }
+    }
+  }
+  return canvas;
+}
+
+function insideRing(lon, lat, rawRing) {
+  const ring = unwrapped(rawRing); let x = lon, inside = false;
+  const center = ring.reduce((sum,p) => sum+p[0],0) / ring.length;
+  while(x-center > 180) x-=360; while(x-center < -180) x+=360;
+  for(let i=0,j=ring.length-1;i<ring.length;j=i++) {
+    const [xi,yi]=ring[i], [xj,yj]=ring[j];
+    if((yi>lat)!==(yj>lat) && x < (xj-xi)*(lat-yi)/(yj-yi)+xi) inside=!inside;
+  }
+  return inside;
+}
+
+function featureAt(geo, lon, lat) {
+  return geo.features.find(f => polygons(f).some(p => insideRing(lon,lat,p[0]) && !p.slice(1).some(r => insideRing(lon,lat,r))));
+}
+
+export default function Globe({view,selected,onSelect}) {
+  const container = useRef(null), runtime = useRef(null), selectedRef = useRef(selected);
+  const [tooltip,setTooltip] = useState(null), [error,setError] = useState(''), [ready,setReady] = useState(false);
+  selectedRef.current = selected;
+  useEffect(() => {
+    const host=container.current; let disposed=false, cleanup=()=>{};
+    setReady(false);setError('');setTooltip(null);
+    loadMap().then(geo => {
+      if(disposed) return;
+      let renderer;
+      try { renderer = new THREE.WebGLRenderer({antialias:true,alpha:true,powerPreference:'low-power'}); }
+      catch { setError('Le rendu 3D est indisponible dans ce navigateur. La vue Réseau reste accessible.');return; }
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio,2)); renderer.outputColorSpace=THREE.SRGBColorSpace;
+      host.appendChild(renderer.domElement);
+      const scene=new THREE.Scene(), camera=new THREE.PerspectiveCamera(35,1,.1,100);
+      camera.position.copy(vector(23,16,3.5));
+      const controls=new OrbitControls(camera,renderer.domElement);controls.enablePan=false;controls.enableDamping=true;controls.dampingFactor=.07;controls.minDistance=2.1;controls.maxDistance=5.3;controls.rotateSpeed=.65;controls.zoomSpeed=.65;controls.autoRotate=false;
+      const allNodes=(view.nodes || []).filter(isGeoNode), nodeMap=new Map(allNodes.map(n=>[String(n.code),n]));
+      const allLinks=usableLinks(view), links=[...allLinks].sort((a,b)=>Number(b.value)-Number(a.value)).slice(0,LIMIT);
+      const ids=new Set(links.flatMap(l=>[String(l.source),String(l.target)]));
+      const activeISO=new Set(allNodes.filter(n=>ids.has(String(n.code))).map(n=>n.iso).filter(Boolean));
+      const texture=new THREE.CanvasTexture(drawMap(geo,activeISO,selectedRef.current?.iso));texture.colorSpace=THREE.SRGBColorSpace;texture.anisotropy=renderer.capabilities.getMaxAnisotropy();
+      const globe=new THREE.Mesh(new THREE.SphereGeometry(1,96,64),new THREE.MeshStandardMaterial({map:texture,roughness:1,metalness:0}));scene.add(globe);
+      scene.add(new THREE.AmbientLight(0xd6e9e7,2.3));
+      const light=new THREE.DirectionalLight(0xffe5be,2.4);light.position.set(3,4,5);scene.add(light);
+      const atmosphere=new THREE.Mesh(new THREE.SphereGeometry(1.035,64,48),new THREE.ShaderMaterial({transparent:true,side:THREE.BackSide,depthWrite:false,uniforms:{glow:{value:new THREE.Color('#74b2b6')}},vertexShader:'varying vec3 n; varying vec3 v; void main(){vec4 p=modelViewMatrix*vec4(position,1.0);n=normalize(normalMatrix*normal);v=normalize(-p.xyz);gl_Position=projectionMatrix*p;}',fragmentShader:'uniform vec3 glow;varying vec3 n;varying vec3 v;void main(){float f=pow(1.0-abs(dot(normalize(n),normalize(v))),4.0);gl_FragColor=vec4(glow,f*.5);}'}));scene.add(atmosphere);
+      const arcs=[], maxValue=Math.max(1,...links.map(l=>Number(l.value)));
+      for(const l of links) {
+        const a=nodeMap.get(String(l.source)),b=nodeMap.get(String(l.target));
+        const start=vector(Number(a.lat),Number(a.lon)),end=vector(Number(b.lat),Number(b.lon));
+        const angle=start.angleTo(end); if(angle<.001) continue;
+        const axis=new THREE.Vector3().crossVectors(start,end).normalize();
+        if(axis.lengthSq()<.001) axis.set(0,1,0);
+        const lift=.07+Math.min(.35,angle*.13),points=[];
+        for(let i=0;i<=64;i++){const t=i/64;points.push(start.clone().applyAxisAngle(axis,angle*t).multiplyScalar(1.012+Math.sin(t*Math.PI)*lift));}
+        const curve=new THREE.CatmullRomCurve3(points);
+        const material=new THREE.MeshBasicMaterial({color:0xe9b86f,transparent:true,opacity:.8});
+        const arc=new THREE.Mesh(new THREE.TubeGeometry(curve,64,.0015+Math.sqrt(Number(l.value)/maxValue)*.0034,5,false),material);arc.userData.link=l;scene.add(arc);arcs.push(arc);
+        const arrow=new THREE.Mesh(new THREE.ConeGeometry(.009,.027,7),material);arrow.position.copy(curve.getPoint(.77));arrow.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),curve.getTangent(.77));scene.add(arrow);
+      }
+      const dots=[];
+      for(const node of allNodes.filter(n=>ids.has(String(n.code)))) {
+        const dot=new THREE.Mesh(new THREE.SphereGeometry(.012,12,8),new THREE.MeshBasicMaterial({color:0xf4d8a5}));dot.position.copy(vector(Number(node.lat),Number(node.lon),1.016));scene.add(dot);dots.push(dot);
+      }
+      runtime.current={geo,texture,activeISO};
+      const raycaster=new THREE.Raycaster(),mouse=new THREE.Vector2();let down=null;
+      const pick=e=>{const rect=renderer.domElement.getBoundingClientRect();mouse.set((e.clientX-rect.left)/rect.width*2-1,-(e.clientY-rect.top)/rect.height*2+1);raycaster.setFromCamera(mouse,camera);const sphereHit=raycaster.intersectObject(globe)[0];if(!sphereHit)return null;const arcHit=raycaster.intersectObjects(arcs)[0];if(arcHit && arcHit.distance < sphereHit.distance+.04){const link=arcHit.object.userData.link;return{label:`${countryName(nodeMap.get(String(link.source)))} → ${countryName(nodeMap.get(String(link.target)))}`,detail:money(link.value,false),node:nodeMap.get(String(link.reporter))};}const p=sphereHit.point.clone().normalize();const lat=Math.asin(p.y)*180/Math.PI,lon=Math.atan2(-p.z,p.x)*180/Math.PI;const feature=featureAt(geo,lon,lat);if(!feature)return null;const node=allNodes.find(n=>featureISO(feature).includes(n.iso));return{label:node ? countryName(node) : feature.properties.NAME_FR || feature.properties.ADMIN,detail:node?'Cliquer pour explorer les liens observés':'Aucune observation cartographiable ici',node};};
+      const move=e=>{if(down && Math.hypot(e.clientX-down.x,e.clientY-down.y)>5){down.moved=true;setTooltip(null);return;}const result=pick(e);host.style.cursor=result?.node?'pointer':'grab';const rect=host.getBoundingClientRect();setTooltip(result?{...result,x:Math.min(e.clientX-rect.left+14,rect.width-230),y:Math.max(10,e.clientY-rect.top-65)}:null);};
+      const pointerDown=e=>{down={x:e.clientX,y:e.clientY,moved:false};};
+      const pointerUp=e=>{if(down&&!down.moved){const result=pick(e);if(result?.node)onSelect(result.node);}down=null;};
+      const leave=()=>{down=null;setTooltip(null);};
+      renderer.domElement.addEventListener('pointermove',move);renderer.domElement.addEventListener('pointerdown',pointerDown);renderer.domElement.addEventListener('pointerup',pointerUp);renderer.domElement.addEventListener('pointerleave',leave);
+      const observer=new ResizeObserver(()=>{const width=host.clientWidth,height=host.clientHeight;renderer.setSize(width,height);camera.aspect=width/Math.max(height,1);camera.updateProjectionMatrix();});observer.observe(host);
+      let frame; const render=()=>{if(disposed)return;controls.update();renderer.render(scene,camera);frame=requestAnimationFrame(render);};render();setReady(true);
+      cleanup=()=>{cancelAnimationFrame(frame);observer.disconnect();controls.dispose();renderer.domElement.removeEventListener('pointermove',move);renderer.domElement.removeEventListener('pointerdown',pointerDown);renderer.domElement.removeEventListener('pointerup',pointerUp);renderer.domElement.removeEventListener('pointerleave',leave);const materials=new Set();scene.traverse(o=>{o.geometry?.dispose();if(o.material)materials.add(o.material);});materials.forEach(m=>m.dispose());texture.dispose();renderer.dispose();renderer.domElement.remove();runtime.current=null;};
+    }).catch(()=>{if(!disposed)setError('Le fond cartographique local est indisponible. La vue Réseau reste accessible.');});
+    return()=>{disposed=true;cleanup();};
+  },[view,onSelect]);
+
+  useEffect(()=>{const r=runtime.current;if(!r)return;r.texture.image=drawMap(r.geo,r.activeISO,selected?.iso);r.texture.needsUpdate=true;},[selected]);
+  const count=usableLinks(view).length;
+  return <div className="globe-stage" ref={container} aria-label="Globe terrestre interactif, glisser pour tourner et molette pour zoomer">
+    {!ready&&!error&&<div className="globe-status"><span className="spinner"/>Préparation du globe…</div>}
+    {error&&<div className="globe-status globe-error" role="alert">{error}</div>}
+    <div className="globe-coordinate">ÉCHANGES DÉCLARÉS<br/><span>USD · SOURCE UN COMTRADE</span></div>
+    <div className="globe-compass"><span>N</span><i>↑</i></div>
+    {tooltip&&<div className="globe-tooltip" style={{left:Math.max(8,tooltip.x),top:tooltip.y}}><strong>{tooltip.label}</strong><span>{tooltip.detail}</span></div>}
+    {count>LIMIT&&<div className="limit-note dark">Les {LIMIT} principaux liens sur {count} sont représentés.</div>}
+  </div>;
+}

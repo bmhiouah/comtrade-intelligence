@@ -229,3 +229,34 @@ l’historique et cherche quelques formes de jetons connus ; il n’est pas exha
 
 Références, décisions et vérification réelle : [docs/sources.md](docs/sources.md)
 et [docs/verification.md](docs/verification.md).
+
+
+## Plateforme locale et périmètre mondial
+
+Le lanceur **Comtrade Intelligence.app** sur le Bureau ouvre une interface locale :
+globe 3D, réseau dirigé et onglet de couverture. Les filtres utilisent uniquement
+les observations présentes dans SQLite. Les agrégats Monde et géographiques
+restent séparés des indicateurs bilatéraux. Une couverture partielle reste indiquée.
+
+```sh
+cd web && npm ci && npm run build && cd ..
+PYTHONPATH=src python3 -m comtrade_intelligence launch
+PYTHONPATH=src python3 -m comtrade_intelligence energy-collect
+PYTHONPATH=src python3 -m comtrade_intelligence --config configs/energy_world_2024_2025.toml coverage
+```
+
+La collecte mondiale explicite porte sur les années annuelles **2024 et 2025**.
+Le plan comprend tous les jeux disponibles, tous partenaires, M/X, feuilles HS27
+selon la révision de chaque déclarant, et contrôles de chapitre séparés. Chaque lot
+est rapproché à un comptage indépendant ; les disponibilités sont comparées avant
+et après collecte. Les absences de source ne sont jamais remplies artificiellement.
+La commande reprend les checkpoints après erreur réseau. Les journaux et données
+restent dans `data/`, hors Git. L'interface se consulte même pendant la collecte,
+mais cela ne constitue pas une preuve d'exhaustivité.
+
+Le rythme mondial est de deux secondes minimum, sous la limite officielle gratuite
+d'un appel/seconde, avec budget local450/jour et respect de Retry-After.
+Sources : [abonnements](https://uncomtrade.org/docs/subscriptions/),
+[confidentialité](https://uncomtrade.org/docs/data-confidentiality-in-un-comtrade/).
+Les exports complets sont bloqués tant que le périmètre n'est pas vérifié ;
+`--allow-partial` exige un choix explicite et inscrit l'état de couverture.

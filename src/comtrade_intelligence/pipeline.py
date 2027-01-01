@@ -9,7 +9,8 @@ from typing import Callable
 
 from .client import AuthenticationError, Client, REFERENCE_PATH
 from .config import Config, ConfigError
-from .normalize import DataError, normalize
+from .normalize import DataError, TruncationError, normalize, expected_count, canonical, digest
+from .coverage import report_scope
 from .store import Store
 
 log = logging.getLogger(__name__)
@@ -24,6 +25,8 @@ class Result:
     completed: int
     skipped: int
     records_received: int
+    scope_id: str = ""
+    coverage_verified: bool = False
 
 
 def access_mode(config: Config, key: str | None, override: str | None = None) -> str:
@@ -44,11 +47,14 @@ class References:
         if name not in REFERENCES and name not in {"HS", "H0", "H1", "H2", "H3", "H4", "H5", "H6"}:
             raise ConfigError("Référentiel non pris en charge")
         if name not in self.loaded:
-            p = None if self.refresh else self.store.cached_reference(name)
-            if p is None:
+            cached = None if self.refresh else self.store.cached_reference_with_id(name)
+            if cached is None:
                 log.info("Référentiel officiel: %s", name)
                 r = self.client.get(REFERENCE_PATH + name + ".json")
-                p = self.store.reference(name, self.run_id, r)
+                self.store.reference(name, self.run_id, r)
+                cached = self.store.cached_reference_with_id(name)
+            p, response_id = cached
+            self.store.link_reference_usage(self.run_id, name, response_id)
             self.loaded[name] = p
         return self.loaded[name]
 
@@ -67,11 +73,11 @@ class References:
                 raise ConfigError(f"Codes absents du référentiel {name}")
         self.products(cfg.classification, {p.code for p in cfg.products})
 
-    def products(self, classification: str, codes: set[str]) -> None:
+    def products(self, classification: str, codes: set[str], leaf: bool = True) -> None:
         rows = {str(x["id"]): x for x in self.get(classification)["results"]}
         if not codes <= rows.keys():
             raise DataError(f"Produit absent du référentiel {classification}")
-        if any(str(rows[c].get("isLeaf")) not in {"1", "True"} for c in codes):
+        if leaf and any(str(rows[c].get("isLeaf")) not in {"1", "True"} for c in codes):
             raise DataError(f"Produit non terminal dans {classification}; agrégation refusée")
 
     def units(self, rows: list[dict]) -> None:
@@ -81,6 +87,48 @@ class References:
             for field in ("qtyUnitCode", "altQtyUnitCode"):
                 if row.get(field) is not None and row[field] not in allowed:
                     raise DataError("Code d’unité absent du référentiel officiel QuantityUnits")
+
+
+def simple_scope_key(cfg: Config, mode: str) -> str:
+    return digest(canonical({"mode": mode, "classification": cfg.classification,
+                             "frequency": cfg.frequency, "periods": sorted(cfg.periods),
+                             "reporters": sorted(cfg.reporters), "partners": sorted(cfg.partners),
+                             "flows": sorted(cfg.flows), "products": sorted(p.code for p in cfg.products)}))
+
+
+def collect_partition(part, api, mode: str, store: Store, client: Client,
+                      refs: References, run_id: str, pid: str) -> int:
+    """Single ingestion engine shared by sample and worldwide plans."""
+    rid = None
+    try:
+        with store.db:
+            store.checkpoint(pid, run_id, "running")
+        params = part.params(mode, api.max_records)
+        counts = {k: v for k, v in params.items() if k not in {"maxRecords", "includeDesc"}}
+        counts["countOnly"] = "true"
+        response = client.get(part.path(mode), counts, authenticated=mode == "authenticated")
+        count_id = store.raw(run_id, response, "count", pid)
+        rid = count_id
+        expected = expected_count(response.body)
+        cap = min(api.max_records, 500) if mode == "preview" else api.max_records
+        if expected >= cap:
+            raise TruncationError("Comptage au plafond: découper la sélection avant téléchargement")
+        response = client.get(part.path(mode), params, authenticated=mode == "authenticated")
+        rid = store.raw(run_id, response, "trade", pid)
+        rows = normalize(response.body, part, mode, cap)
+        if len(rows) != expected:
+            raise DataError("Comptage indépendant différent des lignes reçues; source modifiée ou résultat incomplet")
+        refs.units(rows)
+        for classification in {r["classificationCode"] for r in rows}:
+            refs.products(classification, {r["cmdCode"] for r in rows if r["classificationCode"] == classification},
+                          leaf=getattr(part, "role", "detail") == "detail")
+        store.apply(pid, run_id, rid, rows, evidence={"count_response_id": count_id,
+                    "expected_count": expected, "observed_count": len(rows),
+                    "state": "verified_nonempty" if rows else "verified_empty"})
+        return len(rows)
+    except Exception as e:
+        store.failed(pid, run_id, type(e).__name__, rid)
+        raise
 
 
 def ingest(cfg: Config, key: str | None, *, mode_override: str | None = None,
@@ -98,35 +146,24 @@ def ingest(cfg: Config, key: str | None, *, mode_override: str | None = None,
     try:
         refs = References(store, client, run_id, refresh_references)
         refs.validate(cfg)
-        for part in cfg.partitions():
-            params = part.params(mode, cfg.api.max_records)
-            pid = store.partition(mode, part.path(mode), params)
-            if not refresh and store.completed(pid):
+        members = [(part, store.partition(mode, part.path(mode), part.params(mode, cfg.api.max_records)))
+                   for part in cfg.partitions()]
+        scope_id = store.register_scope(simple_scope_key(cfg, mode), cfg.name,
+                                        {"selection": cfg.snapshot(), "coverage_kind": "configured_selection"},
+                                        [(pid, "detail") for _, pid in members], run_id)
+        for part, pid in members:
+            if not refresh and store.completed(pid, require_verified=True):
                 skipped += 1
                 continue
-            rid = None
-            try:
-                with store.db:
-                    store.checkpoint(pid, run_id, "running")
-                log.info("Ingestion %s %s reporter=%s partenaire=%s produit=%s flux=%s (%s)",
-                         part.frequency, part.period, part.reporter, part.partner, part.product, part.flow, mode)
-                response = client.get(part.path(mode), params, authenticated=mode == "authenticated")
-                rid = store.raw(run_id, response, "trade", pid)
-                rows = normalize(response.body, part, mode, min(cfg.api.max_records, 500) if mode == "preview" else cfg.api.max_records)
-                refs.units(rows)
-                for classification in {r["classificationCode"] for r in rows}:
-                    refs.products(classification, {r["cmdCode"] for r in rows if r["classificationCode"] == classification})
-                store.apply(pid, run_id, rid, rows)
-                completed += 1
-                received += len(rows)
-                log.info("Partition validée: %s observation(s)%s", len(rows), " (absence, pas zéro)" if not rows else "")
-            except Exception as e:
-                # Only exception class is persisted. Provider bodies/credential
-                # values and arbitrary exception text never enter checkpoints.
-                store.failed(pid, run_id, type(e).__name__, rid)
-                raise
+            log.info("Ingestion %s %s reporter=%s partenaire=%s produit=%s flux=%s (%s)",
+                     part.frequency, part.period, part.reporter, part.partner, part.product, part.flow, mode)
+            count = collect_partition(part, cfg.api, mode, store, client, refs, run_id, pid)
+            completed += 1
+            received += count
+            log.info("Partition rapprochée au comptage: %s observation(s)", count)
         store.finish_run(run_id, "complete")
-        return Result(run_id, mode, completed, skipped, received)
+        verified = report_scope(store.db, scope_id)["all_verified"]
+        return Result(run_id, mode, completed, skipped, received, scope_id, verified)
     except BaseException as e:
         store.finish_run(run_id, "interrupted" if isinstance(e, (KeyboardInterrupt, SystemExit)) else "failed")
         raise

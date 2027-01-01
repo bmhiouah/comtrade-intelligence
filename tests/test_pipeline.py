@@ -16,7 +16,7 @@ from unittest.mock import patch
 
 from comtrade_intelligence.client import ApiError, AuthenticationError, Client, Response, retry_after
 from comtrade_intelligence.config import ApiConfig, ConfigError, Partition, load_config
-from comtrade_intelligence.normalize import DataError, TruncationError, normalize, canonical, digest
+from comtrade_intelligence.normalize import DataError, TruncationError, normalize, canonical, digest, expected_count
 from comtrade_intelligence.pipeline import References, ingest
 from comtrade_intelligence.secrets import get_api_key
 from comtrade_intelligence.store import Store
@@ -92,6 +92,15 @@ class NormalizeTests(unittest.TestCase):
                         {"cmdCode": "27"}, {"flowCode": "X"}, {"mosCode": None}]:
             with self.subTest(changes=changes), self.assertRaises(DataError):
                 normalize(body([observation(**changes)]), PART, "preview", 500)
+
+    def test_independent_count_schema_and_continuation_are_strict(self):
+        self.assertEqual(expected_count(b'{"count":12,"data":{},"error":""}'), 12)
+        for invalid in [body(), b'{"count":true,"data":{}}', b'{"count":-1,"data":{}}']:
+            with self.assertRaises(DataError):
+                expected_count(invalid)
+        for flag in [{"more": True}, {"nextLink": "continuation"}, {"hasMore": True}]:
+            with self.assertRaises(TruncationError):
+                normalize(body(**flag), PART, "authenticated", 500)
 
     def test_preview_and_authenticated_keys_are_separate(self):
         a = normalize(body(), PART, "preview", 500)[0]
@@ -324,12 +333,12 @@ class PipelineTests(unittest.TestCase):
                     calls.append(params)
                     if fail[0]:
                         raise ApiError("synthetic transport failure")
-                    return Response("https://comtradeapi.un.org" + path, body(), datetime.now(UTC).isoformat())
+                    return Response("https://comtradeapi.un.org" + path, json.dumps({"count": 1, "data": {}, "error": ""}).encode() if params.get("countOnly") else body(), datetime.now(UTC).isoformat())
 
             with patch("comtrade_intelligence.pipeline.References.validate"), patch("comtrade_intelligence.pipeline.References.products"), patch("comtrade_intelligence.pipeline.References.units"):
                 first = ingest(cfg, "synthetic-key", client_factory=FakeClient)
                 second = ingest(cfg, "synthetic-key", client_factory=FakeClient)
-                self.assertEqual((first.completed, second.skipped, len(calls)), (1, 1, 1))
+                self.assertEqual((first.completed, second.skipped, len(calls)), (1, 1, 2))
                 third = ingest(cfg, "synthetic-key", refresh=True, client_factory=FakeClient)
                 self.assertEqual(third.records_received, 1)
                 fail[0] = True
@@ -356,7 +365,7 @@ class PipelineTests(unittest.TestCase):
                     pass
 
                 def get(self, path, params, authenticated):
-                    return Response("official", body(response_rows[0]), "now")
+                    return Response("official", json.dumps({"count": len(response_rows[0]), "data": {}, "error": ""}).encode() if params.get("countOnly") else body(response_rows[0]), "now")
 
             with patch("comtrade_intelligence.pipeline.References.validate"), patch("comtrade_intelligence.pipeline.References.products"), patch("comtrade_intelligence.pipeline.References.units"):
                 ingest(cfg, "synthetic-key", client_factory=FakeClient)
@@ -385,7 +394,7 @@ class PipelineTests(unittest.TestCase):
                     pass
 
                 def get(self, path, params, authenticated):
-                    return Response("official", body(count=500), "now")
+                    return Response("official", json.dumps({"count": 500, "data": {}, "error": ""}).encode() if params.get("countOnly") else body(count=500), "now")
 
             with patch("comtrade_intelligence.pipeline.References.validate"), self.assertRaises(TruncationError):
                 ingest(cfg, "synthetic-key", client_factory=FakeClient)
