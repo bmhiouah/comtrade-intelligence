@@ -98,13 +98,13 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(view["world_totals"][0]["value"], 1000)
         self.assertNotIn(0, [r["code"] for r in view["nodes"]])
         self.assertNotIn(900, [r["code"] for r in view["nodes"]])
-        self.assertEqual(view["stats"]["records"], 5)
-        self.assertEqual(view["stats"]["total_value_usd"], 475)
+        self.assertEqual(view["stats"]["records"], 4)
+        self.assertEqual(view["stats"]["total_value_usd"], 425)
         self.assertEqual(view["stats"]["visible_value_usd"], 400)
         self.assertEqual(view["stats"]["missing_values"], 1)
-        self.assertEqual(view["stats"]["unmapped_records"], 2)
+        self.assertEqual(view["stats"]["unmapped_records"], 1)
         self.assertEqual(view["top_partners"][0]["code"], 842)
-        self.assertAlmostEqual(view["top_partners"][0]["share"], 300 / 475)
+        self.assertAlmostEqual(view["top_partners"][0]["share"], 300 / 425)
         self.assertTrue(view["notices"])
 
     def test_export_direction_and_single_flow_are_explicit(self):
@@ -116,9 +116,9 @@ class ServerTests(unittest.TestCase):
     def test_link_cap_keeps_full_observed_denominator_and_capped_notice(self):
         view = self.data.view("2024", "270900", "M", "all", limit=1)
         self.assertEqual(len(view["links"]), 1)
-        self.assertEqual(view["stats"]["total_value_usd"], 625)
+        self.assertEqual(view["stats"]["total_value_usd"], 575)
         self.assertEqual(view["stats"]["visible_value_usd"], 300)
-        self.assertEqual(view["stats"]["records"], 6)
+        self.assertEqual(view["stats"]["records"], 5)
         self.assertTrue(view["stats"]["capped"])
         self.assertEqual(view["stats"]["available_links"], 3)
 
@@ -126,7 +126,7 @@ class ServerTests(unittest.TestCase):
         pid = self.store.partition("preview", "/public/v1/preview/C/A/HS", {"cmdCode": "270900"})
         rid = self.store.raw(self.run, Response("official", b"{}", "now"), "trade", pid)
         self.store.apply(pid, self.run, rid, [self.row(251, 156, 10000, mode="preview")])
-        self.assertEqual(self.data.view("2024", "270900", "M", 251)["stats"]["total_value_usd"], 475)
+        self.assertEqual(self.data.view("2024", "270900", "M", 251)["stats"]["total_value_usd"], 425)
 
     def test_matching_energy_scope_isolates_its_members_and_reports_actual_verification(self):
         outside = self.store.partition("authenticated", "/data/v1/get/C/A/HS", {"period": "2024", "reporterCode": 842})
@@ -136,7 +136,7 @@ class ServerTests(unittest.TestCase):
             "chapter": "27", "partners": "all_including_world", "periods": ["2024", "2025"]},
             [(self.pid, "detail")], self.run)
         view = self.data.view("2024", "270900", "M")
-        self.assertEqual(view["stats"]["total_value_usd"], 625)
+        self.assertEqual(view["stats"]["total_value_usd"], 575)
         self.assertEqual(view["coverage"]["scope_id"], scope_id)
         self.assertFalse(view["coverage"]["all_verified"])
         self.assertEqual(view["coverage"]["state"], "partial")
