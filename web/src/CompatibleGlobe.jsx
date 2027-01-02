@@ -15,7 +15,7 @@ export default function CompatibleGlobe({ view, selected, onSelect, onSelectRout
   const [error,setError] = useState(''), [tip,setTip] = useState(null), [ready,setReady] = useState(false);
   useEffect(() => {
     const element=canvas.current, container=host.current, ctx=element.getContext('2d');
-    if(!ctx){setError('Le dessin du globe est indisponible dans ce navigateur.');return;}
+    if(!ctx){setError('Globe rendering unavailable in this browser.');return;}
     let disposed=false, frame=0, drag=null, geometry=null, hits=[], dimensions={w:0,h:0};
     const projection=geoOrthographic().clipAngle(90).precision(.45);
     const path=geoPath(projection,ctx), grid=geoGraticule10();
@@ -84,7 +84,7 @@ export default function CompatibleGlobe({ view, selected, onSelect, onSelectRout
       ctx.setTransform(ratio,0,0,ratio,0,0);request();
     };
     const observer=new ResizeObserver(size);observer.observe(container);
-    loadMap().then(g=>{if(!disposed){geometry=g;size();}}).catch(()=>{if(!disposed)setError('Le fond cartographique local est indisponible.');});
+    loadMap().then(g=>{if(!disposed){geometry=g;size();}}).catch(()=>{if(!disposed)setError('Local map unavailable.');});
     const coords=e=>{const r=element.getBoundingClientRect();return[e.clientX-r.left,e.clientY-r.top];};
     const pick=p=>{
       for(const hit of hits){for(const[a,b]of hit.segments){
@@ -106,7 +106,7 @@ export default function CompatibleGlobe({ view, selected, onSelect, onSelectRout
       const nodes=new Map((data.view.nodes||[]).map(n=>[String(n.code),n]));
       setTip(hit?{x:Math.min(p[0]+12,dimensions.w-240),y:Math.max(10,p[1]-60),
         label:hit.node?countryName(hit.node):`${countryName(nodes.get(String(hit.link.source)))} → ${countryName(nodes.get(String(hit.link.target)))}`,
-        detail:hit.link?money(hit.link.value):'Cliquer pour explorer ses routes'}:null);
+        detail:hit.link?money(hit.link.value):'Click to explore routes'}:null);
     };
     const up=e=>{if(drag&&!drag.moved){const hit=pick(coords(e));if(hit?.link)latest.current.onSelectRoute?.(hit.link);else if(hit?.node)latest.current.onSelect(hit.node);}drag=null;};
     const wheel=e=>{e.preventDefault();orientation.current.zoom=Math.max(.7,Math.min(1.55,orientation.current.zoom*Math.exp(-e.deltaY*.001)));request();};
@@ -119,11 +119,11 @@ export default function CompatibleGlobe({ view, selected, onSelect, onSelectRout
       element.removeEventListener('pointercancel',cancel);element.removeEventListener('pointerleave',leave);element.removeEventListener('wheel',wheel);};
   },[loadMap]);
   useEffect(()=>{runtime.current?.request();},[view,selected,nodeMode,maxLinks]);
-  return <div className="globe-stage" ref={host} aria-label="Globe terrestre interactif en mode compatible, glisser pour tourner et molette pour zoomer">
+  return <div className="globe-stage" ref={host} aria-label="Interactive globe in compatibility mode. Drag to rotate and scroll to zoom">
     <canvas ref={canvas} style={{width:'100%',height:'100%',display:'block',touchAction:'none',cursor:'grab'}}/>
-    {!ready&&!error&&<div className="globe-status">Préparation du globe compatible…</div>}
+    {!ready&&!error&&<div className="globe-status">Loading compatible globe…</div>}
     {error&&<div className="globe-status globe-error" role="alert">{error}</div>}
-    <div className="globe-coordinate">ÉCHANGES DÉCLARÉS<br/><span>MODE COMPATIBLE · USD · UN COMTRADE</span></div>
+    <div className="globe-coordinate">REPORTED TRADE<br/><span>COMPATIBILITY MODE · USD · UN COMTRADE</span></div>
     <div className="globe-compass"><span>N</span><i>↑</i></div>
     {tip&&<div className="globe-tooltip" style={{left:Math.max(8,tip.x),top:tip.y}}><strong>{tip.label}</strong><span>{tip.detail}</span></div>}
   </div>;

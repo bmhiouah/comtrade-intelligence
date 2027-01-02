@@ -1,21 +1,21 @@
 export const number = (value) => Number.isFinite(Number(value)) && value != null
-  ? new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 }).format(Number(value)) : '—';
+  ? new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 }).format(Number(value)) : '—';
 
 export function money(value, compact = true) {
   if (value == null || !Number.isFinite(Number(value))) return '—';
   const n = Number(value);
   const abs = Math.abs(n);
-  if (compact && abs >= 1e9) return `${new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 }).format(n / 1e9)} Md $`;
-  if (compact && abs >= 1e6) return `${new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 }).format(n / 1e6)} M $`;
-  if (compact && abs >= 1e3) return `${new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 }).format(n / 1e3)} k $`;
-  return `${number(n)} $`;
+  if (compact && abs >= 1e9) return `${new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(n / 1e9)} B USD`;
+  if (compact && abs >= 1e6) return `${new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 }).format(n / 1e6)} M USD`;
+  if (compact && abs >= 1e3) return `${new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 }).format(n / 1e3)} K USD`;
+  return `${number(n)} USD`;
 }
 
 export function percent(value) {
-  return value == null || !Number.isFinite(Number(value)) ? '—' : `${new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 }).format(Number(value) * 100)} %`;
+  return value == null || !Number.isFinite(Number(value)) ? '—' : `${new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 }).format(Number(value) * 100)}%`;
 }
 
-export const countryName = (node) => node?.name || node?.iso || (node?.code != null ? `Zone ${node.code}` : 'Pays');
+export const countryName = (node) => node?.name || node?.iso || (node?.code != null ? `Zone ${node.code}` : 'Country');
 export const isGeoNode = (node) => Number(node?.code) !== 0 && node?.lat != null && node?.lon != null
   && Number.isFinite(Number(node.lat)) && Number.isFinite(Number(node.lon));
 export const usableLinks = (view) => {
@@ -30,7 +30,7 @@ export async function getJSON(url, signal) {
   if (!response.ok) {
     let detail = '';
     try { const body = await response.json(); detail = body.message || body.error || ''; } catch { /* non-JSON errors are not displayed */ }
-    throw new Error(detail || `Le service local a répondu HTTP ${response.status}.`);
+    throw new Error(detail || `Local service returned HTTP ${response.status}.`);
   }
   return response.json();
 }

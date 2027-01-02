@@ -61,7 +61,7 @@ export default function Network({ view, selected, onSelect }) {
   };
   const onUp = (e,n) => { if (!drag.current?.moved) onSelect(n); drag.current = null; e.currentTarget.releasePointerCapture(e.pointerId); };
 
-  return <div className="network-stage"><svg ref={svgRef} viewBox={`0 0 ${WIDTH} ${HEIGHT}`} className="network-svg" aria-label="Réseau dirigé des échanges bilatéraux, pays déplaçables">
+  return <div className="network-stage"><svg ref={svgRef} viewBox={`0 0 ${WIDTH} ${HEIGHT}`} className="network-svg" aria-label="Directed trade network with draggable countries">
     <defs><pattern id="network-dots" width="26" height="26" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" fill="#d9e1dd"/></pattern><marker id="link-arrow" viewBox="0 -4 9 8" refX="8" refY="0" markerWidth="5" markerHeight="5" orient="auto"><path d="M0-4L9 0 0 4Z" fill="#538e8b"/></marker><marker id="link-arrow-active" viewBox="0 -4 9 8" refX="8" refY="0" markerWidth="5" markerHeight="5" orient="auto"><path d="M0-4L9 0 0 4Z" fill="#bc8040"/></marker></defs>
     <rect width={WIDTH} height={HEIGHT} fill="url(#network-dots)"/>
     <circle cx={WIDTH/2} cy={HEIGHT/2} r="205" fill="none" stroke="#e3e9e5" strokeDasharray="4 7"/>
@@ -73,13 +73,13 @@ export default function Network({ view, selected, onSelect }) {
       const active = selected && [String(l.source), String(l.target)].includes(String(selected.code));
       return <path key={`${l.source}-${l.target}-${i}`} d={`M${start.x},${start.y}Q${(a.x+b.x)/2-dy*.1},${(a.y+b.y)/2+dx*.1} ${end.x},${end.y}`} stroke={active ? '#bc8040' : '#538e8b'} strokeWidth={.8 + Math.sqrt(Number(l.value) / maxValue) * 5} opacity={selected && !active ? .15 : .6} fill="none" markerEnd={active ? 'url(#link-arrow-active)' : 'url(#link-arrow)'}><title>{countryName(a)} → {countryName(b)} : {money(l.value, false)}</title></path>;
     })}
-    {nodes.map(n => { const active = String(selected?.code) === String(n.code); return <g key={n.code} transform={`translate(${n.x},${n.y})`} className={`network-node ${active ? 'selected' : ''}`} tabIndex="0" role="button" aria-label={`Sélectionner ${countryName(n)}`} onKeyDown={e => { if(e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(n); } }} onPointerDown={e => onDown(e,n)} onPointerMove={onMove} onPointerUp={e => onUp(e,n)} onPointerCancel={() => { drag.current = null; }} onMouseEnter={() => setHovered(n)} onMouseLeave={() => setHovered(null)}>
+    {nodes.map(n => { const active = String(selected?.code) === String(n.code); return <g key={n.code} transform={`translate(${n.x},${n.y})`} className={`network-node ${active ? 'selected' : ''}`} tabIndex="0" role="button" aria-label={`Select ${countryName(n)}`} onKeyDown={e => { if(e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(n); } }} onPointerDown={e => onDown(e,n)} onPointerMove={onMove} onPointerUp={e => onUp(e,n)} onPointerCancel={() => { drag.current = null; }} onMouseEnter={() => setHovered(n)} onMouseLeave={() => setHovered(null)}>
       <circle r={radius(n)+6} fill="none" stroke={active ? '#d9a35e' : 'transparent'} strokeWidth="1.5"/>
       <circle r={radius(n)} fill={active ? '#153f4e' : '#f5f7f2'} stroke={active ? '#153f4e' : '#7da3a1'} strokeWidth="1.5"/>
       <text textAnchor="middle" dominantBaseline="central" fontSize={10} fontWeight="700" fill={active ? '#f4d7a4' : '#2b5d65'}>{n.iso || n.code}</text>
       <text className="node-label" textAnchor="middle" y={radius(n)+21} fill="#24444a" fontSize="13">{countryName(n)}</text>
     </g>; })}
-  </svg>{hovered && <div className="network-tooltip"><strong>{countryName(hovered)}</strong><span>{money(hovered.weight)} · liens observés</span></div>}{allLinks.length > LIMIT && <div className="limit-note">Les {LIMIT} principaux liens sur {numberSafe(allLinks.length)} sont représentés.</div>}{!links.length && <div className="network-empty"><span>Le réseau se dessinera ici</span><p>Les relations apparaissent lorsque des partenaires bilatéraux sont disponibles.</p></div>}<div className="network-scale"><span className="scale-circle small"/><span className="scale-circle"/><span>Taille = valeur reliée observée</span></div></div>;
+  </svg>{hovered && <div className="network-tooltip"><strong>{countryName(hovered)}</strong><span>{money(hovered.weight)} · observed links</span></div>}{allLinks.length > LIMIT && <div className="limit-note">Showing the top {LIMIT} of {numberSafe(allLinks.length)} links.</div>}{!links.length && <div className="network-empty"><span>Network pending</span><p>Links appear when bilateral records are available.</p></div>}<div className="network-scale"><span className="scale-circle small"/><span className="scale-circle"/><span>Size = observed connected value</span></div></div>;
 }
 
-const numberSafe = value => new Intl.NumberFormat('fr-FR').format(value);
+const numberSafe = value => new Intl.NumberFormat('en-US').format(value);

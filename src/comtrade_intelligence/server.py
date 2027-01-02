@@ -121,7 +121,7 @@ class ExplorerData:
     def _coverage(db: sqlite3.Connection, scope_id: str | None) -> dict:
         if scope_id is None:
             return {"state": "smoke_test", "all_verified": False, "scope_id": None,
-                    "note": "Données de vérification initiale; aucune exhaustivité mondiale démontrée."}
+                    "note": "Initial verification sample with limited coverage."}
         report = report_scope(db, scope_id)
         verified = report["counts"]["verified_nonempty"] + report["counts"]["verified_empty"]
         state = ("verified" if report["all_verified"] else "collecting" if report["counts"]["running"]
@@ -134,7 +134,7 @@ class ExplorerData:
             "state": state, "verified_partitions": verified,
             "progress": verified / report["partition_count"] if report["partition_count"] else 0,
             "dataset_states": report["dataset_states"],
-            "note": "Couverture des données disponibles sur la route HS annuelle interrogée."}
+            "note": "Coverage of available annual HS data."}
 
     @staticmethod
     def _selection_sql(db: sqlite3.Connection, scope_id: str | None) -> tuple[str, list]:
@@ -230,13 +230,13 @@ class ExplorerData:
                    for code, value in sorted(partner_values.items(), key=lambda pair: (-pair[1], pair[0]))[:15]]
             notices = []
             if aggregate_areas:
-                notices.append(f"{len(aggregate_areas)} agrégat(s) géographique(s) conservé(s) en base et exclus des indicateurs pour éviter les doubles comptes.")
+                notices.append(f"{len(aggregate_areas)} geographic aggregates excluded from metrics to avoid double counting.")
             if not bilateral:
-                notices.append("Aucune observation bilatérale collectée pour cette sélection.")
+                notices.append("No bilateral observations for this selection.")
             if unmapped:
-                notices.append(f"{unmapped} observation(s) sans position géographique individuelle; conservée(s) dans les statistiques.")
+                notices.append(f"{unmapped} unmapped records included in statistics.")
             if len(mapped) > limit:
-                notices.append(f"Affichage limité aux {limit} liens de plus forte valeur; les statistiques portent sur toutes les observations sélectionnées.")
+                notices.append(f"Showing the top {limit} links by value. Statistics cover all selected observations.")
             return {"nodes": [countries[code] for code in sorted(node_codes)], "links": links,
                     "world_totals": world, "top_partners": top,
                     "selection": {"year": year, "product": product, "flow": flow, "reporter": selected_reporter},
@@ -246,7 +246,7 @@ class ExplorerData:
                               "missing_values": missing, "unmapped_records": unmapped,
                               "available_links": len(mapped), "visible_links": len(links),
                               "capped": len(mapped) > limit,
-                              "share_denominator": "Valeur bilatérale observée dans la sélection locale, hors total Monde; couverture potentiellement partielle."}}
+                              "share_denominator": "Observed bilateral value excluding World totals. Coverage may be partial."}}
 
 
 def make_handler(database: Path, static_root: Path | None = None,
@@ -325,34 +325,34 @@ def make_handler(database: Path, static_root: Path | None = None,
                                               query.get("flow", [""])[0], query.get("reporter", ["all"])[0],
                                               int(query.get("limit", ["1000"])[0])), head)
                 elif parsed.path.startswith("/api/"):
-                    self._json(404, {"error": "Route inconnue"}, head)
+                    self._json(404, {"error": "Unknown endpoint"}, head)
                 else:
                     self._static(parsed.path, head)
             except ValueError:
-                self._json(400, {"error": "Sélection ou paramètres invalides"}, head)
+                self._json(400, {"error": "Invalid selection or parameters"}, head)
             except FileNotFoundError:
                 self._json(503, {"error": "Base locale ou interface compilée absente"}, head)
             except (sqlite3.Error, OSError, TypeError, KeyError):
                 log.error("Lecture locale indisponible")
-                self._json(503, {"error": "Lecture des données locales indisponible"}, head)
+                self._json(503, {"error": "Local data unavailable"}, head)
 
         def _static(self, request_path: str, head: bool):
             decoded = urllib.parse.unquote(request_path)
             parts = Path(decoded).parts
             if ("\0" in decoded or "\\" in decoded or any(part.startswith(".") or part in {"data", ".git"} for part in parts)):
-                self._json(404, {"error": "Fichier inconnu"}, head)
+                self._json(404, {"error": "File unavailable"}, head)
                 return
             candidate = (assets / decoded.lstrip("/")).resolve()
             if not candidate.is_relative_to(assets) or candidate.is_dir() and decoded != "/":
-                self._json(404, {"error": "Fichier inconnu"}, head)
+                self._json(404, {"error": "File unavailable"}, head)
                 return
             if decoded == "/":
                 candidate = (assets / "index.html").resolve()
             if not candidate.is_relative_to(assets):
-                self._json(404, {"error": "Fichier inconnu"}, head)
+                self._json(404, {"error": "File unavailable"}, head)
                 return
             if not candidate.is_file():
-                self._json(404 if assets.is_dir() else 503, {"error": "Interface absente ou fichier inconnu"}, head)
+                self._json(404 if assets.is_dir() else 503, {"error": "Interface or file unavailable"}, head)
                 return
             mime = mimetypes.guess_type(candidate.name)[0] or "application/octet-stream"
             self._reply(200, candidate.read_bytes(), mime, head)
