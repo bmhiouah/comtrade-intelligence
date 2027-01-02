@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { countryName, isGeoNode, money, usableLinks } from './format.js';
+import CompatibleGlobe from './CompatibleGlobe.jsx';
 
 const LIMIT = 120;
 let mapPromise;
@@ -70,17 +71,21 @@ export default function Globe({view,selected,onSelect,onSelectRoute,maxLinks=LIM
   const cameraState = useRef(null), handlers = useRef({onSelect,onSelectRoute});
   handlers.current={onSelect,onSelectRoute};
   const [tooltip,setTooltip] = useState(null), [error,setError] = useState(''), [ready,setReady] = useState(false);
+  const [software,setSoftware] = useState(false);
   selectedRef.current = selected;
   useEffect(() => {
+    if(software)return;
     const host=container.current; let disposed=false, cleanup=()=>{};
     setReady(false);setError('');setTooltip(null);
     loadMap().then(geo => {
       if(disposed) return;
       let renderer;
       try { renderer = new THREE.WebGLRenderer({antialias:true,alpha:true,powerPreference:'low-power'}); }
-      catch { setError('Le rendu 3D est indisponible dans ce navigateur. La vue Réseau reste accessible.');return; }
+      catch { setSoftware(true);return; }
       renderer.setPixelRatio(Math.min(window.devicePixelRatio,2)); renderer.outputColorSpace=THREE.SRGBColorSpace;
       host.appendChild(renderer.domElement);
+      const lost=e=>{e.preventDefault();setSoftware(true);};
+      renderer.domElement.addEventListener('webglcontextlost',lost);
       const scene=new THREE.Scene(), camera=new THREE.PerspectiveCamera(35,1,.1,100);
       camera.position.copy(cameraState.current?.position || vector(23,16,3.5));
       const controls=new OrbitControls(camera,renderer.domElement);controls.enablePan=false;controls.enableDamping=true;controls.dampingFactor=.07;controls.minDistance=2.1;controls.maxDistance=5.3;controls.rotateSpeed=.65;controls.zoomSpeed=.65;controls.autoRotate=false;
@@ -123,13 +128,14 @@ export default function Globe({view,selected,onSelect,onSelectRoute,maxLinks=LIM
       renderer.domElement.addEventListener('pointermove',move);renderer.domElement.addEventListener('pointerdown',pointerDown);renderer.domElement.addEventListener('pointerup',pointerUp);renderer.domElement.addEventListener('pointerleave',leave);
       const observer=new ResizeObserver(()=>{const width=host.clientWidth,height=host.clientHeight;renderer.setSize(width,height);camera.aspect=width/Math.max(height,1);camera.updateProjectionMatrix();});observer.observe(host);
       let frame; const render=()=>{if(disposed)return;controls.update();renderer.render(scene,camera);frame=requestAnimationFrame(render);};render();setReady(true);
-      cleanup=()=>{cameraState.current={position:camera.position.clone(),target:controls.target.clone()};cancelAnimationFrame(frame);observer.disconnect();controls.dispose();renderer.domElement.removeEventListener('pointermove',move);renderer.domElement.removeEventListener('pointerdown',pointerDown);renderer.domElement.removeEventListener('pointerup',pointerUp);renderer.domElement.removeEventListener('pointerleave',leave);const materials=new Set();scene.traverse(o=>{o.geometry?.dispose();if(o.material)materials.add(o.material);});materials.forEach(m=>m.dispose());texture.dispose();renderer.dispose();renderer.domElement.remove();runtime.current=null;};
+      cleanup=()=>{cameraState.current={position:camera.position.clone(),target:controls.target.clone()};cancelAnimationFrame(frame);observer.disconnect();controls.dispose();renderer.domElement.removeEventListener('webglcontextlost',lost);renderer.domElement.removeEventListener('pointermove',move);renderer.domElement.removeEventListener('pointerdown',pointerDown);renderer.domElement.removeEventListener('pointerup',pointerUp);renderer.domElement.removeEventListener('pointerleave',leave);const materials=new Set();scene.traverse(o=>{o.geometry?.dispose();if(o.material)materials.add(o.material);});materials.forEach(m=>m.dispose());texture.dispose();renderer.dispose();renderer.forceContextLoss();renderer.domElement.remove();runtime.current=null;};
     }).catch(()=>{if(!disposed)setError('Le fond cartographique local est indisponible. La vue Réseau reste accessible.');});
     return()=>{disposed=true;cleanup();};
-  },[view,maxLinks,nodeMode]);
+  },[view,maxLinks,nodeMode,software]);
 
   useEffect(()=>{const r=runtime.current;if(!r)return;r.texture.image=drawMap(r.geo,r.activeISO,selectedISOs(selected));r.texture.needsUpdate=true;},[selected]);
   const count=usableLinks(view).length;
+  if(software)return <CompatibleGlobe view={view} selected={selected} onSelect={onSelect} onSelectRoute={onSelectRoute} maxLinks={maxLinks} nodeMode={nodeMode} loadMap={loadMap}/>;
   return <div className="globe-stage" ref={container} aria-label="Globe terrestre interactif, glisser pour tourner et molette pour zoomer">
     {!ready&&!error&&<div className="globe-status"><span className="spinner"/>Préparation du globe…</div>}
     {error&&<div className="globe-status globe-error" role="alert">{error}</div>}

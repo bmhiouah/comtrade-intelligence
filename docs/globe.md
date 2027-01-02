@@ -28,3 +28,15 @@ ne constitue pas une balance commerciale nationale complète. Les arcs relient
 des acteurs géographiques ; ce ne sont pas des itinéraires maritimes ou pipelines.
 
 Le réseau et l’onglet de couverture conservent leur fonctionnement précédent.
+
+
+## Compatibilité du lanceur
+
+Le globe choisit automatiquement son moteur de dessin. Lorsque Chrome ne peut
+pas créer le contexte graphique WebGL, il utilise une projection sphérique
+interactive sur Canvas2D : rotation, zoom, filtres, acteurs et corridors utilisent
+les mêmes données. Aucun réglage de sécurité ou d’accélération du navigateur
+n’est modifié. Le mode compatible est indiqué discrètement sur le globe.
+
+Le défaut a été reproduit dans le Chrome ouvert par le lanceur du Bureau, puis
+le rendu compatible a été vérifié visuellement dans ce même navigateur.
