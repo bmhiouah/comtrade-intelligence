@@ -24,12 +24,17 @@ def energy_family(code):
     return next((f["id"] for f in FAMILIES if str(code).startswith(f["prefixes"])), None)
 
 
-def globe_view(data, year, families=None, flow="M", grouping="eu27", focus="all", limit=25):
+def globe_view(data, year, families=None, flow="M", grouping="eu27", focus="all", limit=25,
+               direction="both", pin=""):
     year, focus = str(year), str(focus)
     if not re.fullmatch(r"\d{4}", year) or not 1962 <= int(year) <= 2100:
         raise ValueError("Invalid year")
     if flow not in {"M", "X"} or grouping not in {"countries", "eu27"}:
         raise ValueError("Invalid flow or grouping")
+    if direction not in {"both", "incoming", "outgoing"}:
+        raise ValueError("Invalid direction")
+    if pin and not re.fullmatch(r"(?:EU27|[1-9]\d{0,5}):(?:EU27|[1-9]\d{0,5})", pin):
+        raise ValueError("Invalid route")
     if type(limit) is not int or not 5 <= limit <= 80:
         raise ValueError("Invalid route count")
     if focus not in {"all", "EU27"} and not re.fullmatch(r"[1-9]\d{0,5}", focus):
@@ -41,9 +46,10 @@ def globe_view(data, year, families=None, flow="M", grouping="eu27", focus="all"
         countries = data._countries(db)
         scope = data._scope(db, year)
         where, params = data._selection_sql(db, scope)
-        rows = db.execute(f"SELECT reporter_code,partner_code,product_code,primary_value_usd FROM current_trades WHERE {where} AND period=? AND flow=?", (*params, year, flow)).fetchall()
+        rows = db.execute(f"SELECT reporter_code,partner_code,product_code,primary_value_usd FROM {data._source(db, scope)} WHERE {where} AND period=? AND flow=?", (*params, year, flow)).fetchall()
         coverage = data._coverage(db, scope)
     nodes, routes, world = {}, {}, []
+    observed = defaultdict(dict)
     internal = unmapped_value = 0.0
     omitted = missing = observation_count = 0
 
@@ -59,24 +65,33 @@ def globe_view(data, year, families=None, flow="M", grouping="eu27", focus="all"
 
     for reporter, partner, code, value in rows:
         family = energy_family(code)
-        if family not in selected:
-            continue
-        observation_count += 1
+        included = family in selected
+        if included:
+            observation_count += 1
         if partner == 0:
-            world.append({"reporter": reporter, "partner": 0, "flow": flow, "product": code, "value": value})
+            if included:
+                world.append({"reporter": reporter, "partner": 0, "flow": flow, "product": code, "value": value})
             continue
-        if value is None:
+        if value is None and included:
             missing += 1
-            continue
         if (not countries.get(reporter, {}).get("mapped") or not countries.get(partner, {}).get("mapped")
                 or countries.get(reporter, {}).get("is_group") or countries.get(partner, {}).get("is_group")):
-            omitted += 1
-            unmapped_value += value
+            if included and value is not None:
+                omitted += 1
+                unmapped_value += value
             continue
         source, target = (partner, reporter) if flow == "M" else (reporter, partner)
         source, target = node(source), node(target)
         if source == target:
-            internal += value
+            if included and value is not None:
+                internal += value
+            continue
+        observations = observed[source, target]
+        if value is not None:
+            observations[family] = (observations.get(family) or 0) + value
+        else:
+            observations.setdefault(family, None)
+        if not included or value is None:
             continue
         r = routes.setdefault((source, target), {"source": source, "target": target, "value": 0.0, "families": defaultdict(float)})
         r["value"] += value
@@ -88,9 +103,29 @@ def globe_view(data, year, families=None, flow="M", grouping="eu27", focus="all"
     external_total = sum(r["value"] for r in all_routes)
     focus_codes = {str(k) for k, n in nodes.items() if n.get("iso") in EU27} if focus == "EU27" and grouping == "countries" else {focus}
     focused = [r for r in all_routes if focus == "all" or focus_codes.intersection({str(r["source"]), str(r["target"])})]
+    if focus != "all" and direction != "both":
+        endpoint = "target" if direction == "incoming" else "source"
+        focused = [r for r in focused if str(r[endpoint]) in focus_codes]
     focused.sort(key=lambda r: (-r["value"], str(r["source"]), str(r["target"])))
     total = sum(r["value"] for r in focused)
     displayed = focused[:limit]
+    visible_keys = {(r["source"], r["target"]) for r in displayed}
+    options = []
+    for index, route in enumerate(focused):
+        source, target = route["source"], route["target"]
+        key = f"{source}:{target}"
+        options.append({"key": key, "label": f"{nodes[source]['name']} → {nodes[target]['name']}",
+                        "rank": index + 1})
+        if pin == key and index >= limit:
+            displayed[-1] = route
+    for route in displayed:
+        source, target = route["source"], route["target"]
+        route["pinned"] = pin == f"{source}:{target}"
+        route["outside_limit"] = (source, target) not in visible_keys
+        route["observations"] = observed[source, target]
+        reverse = routes.get((target, source))
+        route["reverse_value"] = reverse["value"] if reverse else None
+        route["bidirectional"] = reverse is not None
     visible = sum(r["value"] for r in displayed)
     for n in nodes.values():
         n.update(inbound_value=0.0, outbound_value=0.0)
@@ -107,7 +142,7 @@ def globe_view(data, year, families=None, flow="M", grouping="eu27", focus="all"
         neutral, endpoint = (143, 166, 169), ((41, 166, 152) if n["net_value"] >= 0 else (227, 173, 86))
         n["color"] = "#" + "".join(f"{round(a+(b-a)*strength):02x}" for a, b in zip(neutral, endpoint))
     visible_nodes = {n for r in displayed for n in (r["source"], r["target"])}
-    return {"nodes": [nodes[k] for k in sorted(visible_nodes, key=str)], "links": displayed,
+    return {"nodes": [nodes[k] for k in sorted(visible_nodes, key=str)], "links": displayed, "route_options": options,
             "focus_options": [{"code": k, "name": n["name"]} for k, n in sorted(nodes.items(), key=lambda x: x[1]["name"])],
             "families": [{k: v for k, v in f.items() if k != "prefixes"} for f in FAMILIES],
             "world_totals": world, "coverage": coverage,

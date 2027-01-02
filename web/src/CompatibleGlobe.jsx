@@ -48,13 +48,20 @@ export default function CompatibleGlobe({ view, selected, onSelect, onSelectRout
         const a=byId.get(String(link.source)),b=byId.get(String(link.target));
         const interpolate=geoInterpolate([Number(a.lon),Number(a.lat)],[Number(b.lon),Number(b.lat)]);
         let prev=null;const segments=[];
-        ctx.beginPath();ctx.strokeStyle=link.color||'#e9b86f';ctx.globalAlpha=.85;
+        ctx.beginPath();ctx.strokeStyle=link.color||'#e9b86f';ctx.globalAlpha=link.highlighted === false ? .14 : .9;
         ctx.lineWidth=1+Math.sqrt(link.value/maximum)*2.6;
         for(let step=0;step<=64;step++){
           const t=step/64,point=interpolate(t);
           if(!visible(point)){prev=null;continue;}
           const raw=projection(point),lift=1.012+Math.sin(t*Math.PI)*.12;
           const p=[cx+(raw[0]-cx)*lift,cy+(raw[1]-cy)*lift];
+          if (link.bidirectional) {
+            const next = projection(interpolate(Math.min(1, t + .001)));
+            const dx = next[0] - raw[0], dy = next[1] - raw[1];
+            const shift = 6 * Math.sin(t * Math.PI) / (Math.hypot(dx,dy) || 1);
+            p[0] -= dy * shift;
+            p[1] += dx * shift;
+          }
           if(prev){ctx.lineTo(...p);segments.push([prev,p]);}else ctx.moveTo(...p);
           if(step===49&&prev){
             const angle=Math.atan2(p[1]-prev[1],p[0]-prev[0]);

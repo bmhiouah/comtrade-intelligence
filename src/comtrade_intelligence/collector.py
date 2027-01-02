@@ -11,7 +11,7 @@ from .client import ApiError, AuthenticationError, Client
 from .coverage import report_scope, scope_for_key
 from .normalize import canonical
 from .pipeline import References, collect_partition
-from .store import Store
+from .store import Store, now
 
 log = logging.getLogger(__name__)
 
@@ -21,6 +21,25 @@ def _datasets(plan: dict) -> dict:
             (x.get("classificationCode"), x.get("datasetChecksum"), x.get("lastReleased"))
             for snapshot in plan.get("availability_snapshots", [])
             for x in snapshot.get("datasets", [])}
+
+
+def publish(db, scope_id):
+    """Pin immutable response IDs only after the complete scope passes verification."""
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        report = report_scope(db, scope_id)
+        if not report["all_verified"]:
+            return False
+        summary = {k: v for k, v in report.items() if k not in ("partitions", "dataset_coverage", "plan")}
+        summary["periods"] = report["plan"]["periods"]
+        summary["published_at"] = now()
+        db.execute("""INSERT INTO published_scopes VALUES (?,?,?)
+            ON CONFLICT(scope_id) DO UPDATE SET published_at=excluded.published_at,summary=excluded.summary""",
+                   (scope_id, summary["published_at"], canonical(summary)))
+        db.execute("DELETE FROM published_members WHERE scope_id=?", (scope_id,))
+        db.executemany("INSERT INTO published_members VALUES (?,?,?)",
+                       [(scope_id, p["partition_id"], p["response_id"]) for p in report["partitions"]])
+        return True
 
 
 def energy_collect(cfg, key: str | None, *, plan_only: bool = False,
@@ -37,6 +56,9 @@ def energy_collect(cfg, key: str | None, *, plan_only: bool = False,
         refs = References(store, client, run)
         previous_id = scope_for_key(store.db, energy_scope_key(cfg))
         previous = report_scope(store.db, previous_id)["plan"] if previous_id else {}
+        if previous_id and not store.db.execute(
+                "SELECT 1 FROM published_scopes WHERE scope_id=?", (previous_id,)).fetchone():
+            publish(store.db, previous_id)
         plan, selections = build_energy_plan(cfg, store, client, run, refs)
         # Complete member list is registered before the first trade request.
         plan["required_roles"] = ["detail", "control"]
@@ -83,6 +105,8 @@ def energy_collect(cfg, key: str | None, *, plan_only: bool = False,
         store.set_scope_source_check(scope_id, stable, {"availability_checks": final_evidence})
         report = report_scope(store.db, scope_id)
         status = "complete_available" if report["all_verified"] else "requires_refresh"
+        if report["all_verified"]:
+            publish(store.db, scope_id)
         store.finish_run(run, status)
         report["collection"] = {"status": status, "completed": completed, "skipped": skipped,
                                 "records_received": rows}

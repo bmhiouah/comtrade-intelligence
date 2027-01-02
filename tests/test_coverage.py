@@ -114,6 +114,17 @@ class CoverageTests(unittest.TestCase):
         self.assertFalse(report["all_verified"])
         self.assertEqual(report["current_rows"], 1)
 
+    def test_published_snapshot_survives_failed_refresh(self):
+        from comtrade_intelligence.collector import publish
+        pid = self.partition("270900")
+        self.accept(pid, [record("old")])
+        sid = self.scope([(pid, "detail")], plan={"periods": ["2024"]})
+        self.assertTrue(publish(self.store.db, sid))
+        self.accept(pid, [record("new")])
+        self.store.failed(pid, self.run, "SyntheticError", None)
+        self.assertFalse(publish(self.store.db, sid))
+        self.assertEqual(self.store.db.execute("SELECT trade_key FROM published_trades").fetchone()[0], record("old")["trade_key"])
+
     def test_legacy_success_does_not_become_count_verified(self):
         pid = self.partition("270900")
         self.accept(pid, [record("legacy")], verified=False)

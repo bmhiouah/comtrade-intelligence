@@ -85,6 +85,12 @@ class GlobeTests(unittest.TestCase):
         self.assertEqual(result["stats"]["total_value_usd"], 2850)
         self.assertEqual(result["stats"]["visible_value_usd"], 2750)
         self.assertAlmostEqual(result["stats"]["visible_share"], 2750 / 2850)
+        pinned = globe_view(f.data, "2024", limit=5, pin="156:EU27")
+        self.assertEqual(pinned["stats"]["total_value_usd"], 2850)
+        self.assertEqual(pinned["links"][-1]["reverse_value"], 150)
+        self.assertTrue(pinned["links"][-1]["outside_limit"])
+        inbound = globe_view(f.data, "2024", focus="EU27", direction="incoming")
+        self.assertTrue(all(link["target"] == "EU27" for link in inbound["links"]))
 
 
 if __name__ == "__main__":

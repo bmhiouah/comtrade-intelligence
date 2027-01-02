@@ -133,3 +133,39 @@
 @media(max-width:1150px){.globe-command-bar{gap:21px;padding:20px}.year-control{min-width:170px;padding-right:20px}.workbench-segment{min-width:145px}.segmented-control button{padding:9px 6px;font-size:8px}.workbench-layout{grid-template-columns:minmax(0,2fr) minmax(265px,1fr)}.globe-reading-panel{padding:22px 19px}.focus-toolbar{gap:10px}.focus-chips button{padding:7px 8px;font-size:8px}.focus-toolbar>.workbench-label{font-size:6px}.family-chip{padding:9px 10px;font-size:9px}.family-chips{gap:7px}.workbench-globe .visual-heading{padding:25px 24px 0}.workbench-globe .visual-heading h2{font-size:21px}.globe-family-legend{gap:9px 12px;padding-left:17px;padding-right:17px;font-size:6px}.workbench-globe .visual-footer>span{max-width:210px}.visibility-share>strong{font-size:26px}}
 @media(max-width:900px){.globe-command-bar{flex-wrap:wrap;gap:22px}.year-control{flex:1 1 100%;max-width:none;border:0;padding:0}.year-control .workbench-label strong{font-size:20px}.workbench-segment{min-width:150px}.workbench-refresh{width:25px}.globe-command-bar .workbench-segment:nth-child(3){flex:1.3}.focus-toolbar{flex-wrap:wrap;gap:10px}.focus-toolbar>.workbench-label{flex-basis:100%;font-size:7px;margin-bottom:2px}.focus-select{max-width:160px}.workbench-layout{grid-template-columns:1fr}.workbench-globe .globe-stage{min-height:520px}.globe-reading-panel{display:grid;grid-template-columns:1fr 1fr;gap:0 30px}.route-density{grid-row:span 2}.globe-summary{padding-top:0;margin-top:0;border:0}.top-corridors,.globe-detail-card{grid-column:2;grid-row:2 / span 3}.top-corridors{margin-top:17px;padding-top:19px}.node-color-control{grid-column:1;grid-row:3}.globe-coverage-note{grid-column:1;grid-row:4;padding-top:19px}.globe-family-legend{font-size:7px;gap:10px 17px}.workbench-globe .visual-heading h2{font-size:24px}.family-chip{font-size:10px;padding:10px 12px}.family-chips{gap:9px}}
 @media(max-width:600px){.globe-command-bar{padding:18px 17px;gap:18px 12px}.year-control{min-width:100%;max-width:none}.workbench-label{font-size:7px;letter-spacing:1px}.year-ticks button{font-size:8px}.workbench-segment{min-width:100px}.workbench-segment>.workbench-label{font-size:6px;letter-spacing:.75px;margin-bottom:9px}.workbench-segment:nth-child(3){flex:1.2}.segmented-control{padding:2px}.segmented-control button{font-size:7px;padding:9px 5px}.workbench-refresh{display:none}.family-controls{padding:18px 0 15px}.family-control-heading>button{font-size:7px}.family-chips{gap:7px}.family-chip{font-size:8px;padding:9px 10px;gap:6px;flex:1 1 calc(33.33% - 10px);white-space:nowrap}.family-check{width:11px;height:11px;font-size:8px}.family-color{width:5px;height:5px;margin:0 1px}.family-control-heading{margin-bottom:12px}.focus-toolbar{padding:17px 0;gap:8px}.focus-chips{gap:3px}.focus-chips button{font-size:7px;padding:7px 8px}.focus-select{min-width:100%;max-width:none}.focus-select select{padding:9px;font-size:8px}.workbench-layout{gap:14px}.workbench-globe .visual-heading{padding:23px 20px 0}.workbench-globe .visual-heading .section-label{font-size:5px;letter-spacing:1.2px}.workbench-globe .visual-heading h2{font-size:19px;letter-spacing:-.4px;line-height:1.5;margin-top:8px;max-width:260px}.workbench-globe .visual-heading p{font-size:7px;line-height:1.8;max-width:240px}.workbench-globe .globe-stage{min-height:355px;height:370px;margin-top:-2px}.globe-family-legend{font-size:6px;padding:5px 13px 18px;gap:9px 11px}.globe-family-legend>span:first-child{font-size:5px}.workbench-globe .visual-footer{padding:14px 17px;gap:10px;font-size:6px}.workbench-globe .visual-footer>span{font-size:6px;max-width:155px}.workbench-globe .globe-loading{min-height:370px}.workbench-empty{padding:17px 20px;top:51%}.workbench-empty strong{font-size:11px}.workbench-empty p{font-size:8px}.workbench-empty>button{font-size:8px}.globe-reading-panel{display:block;padding:22px 21px}.globe-summary{padding-top:18px;margin-top:19px;border-top:1px solid #e7ecdf}.route-density>.workbench-label{font-size:7px}.route-density>.workbench-label span{font-size:9px}.visibility-share>strong{font-size:33px}.visibility-share>div{font-size:9px}.visibility-share>div>span{font-size:8px}.route-density>p{font-size:9px}.density-labels{font-size:8px}.globe-summary>div{font-size:10px;padding:10px 0}.globe-summary strong{font-size:11px}.globe-summary .intra-eu{font-size:9px;padding:12px}.globe-summary .intra-eu strong{font-size:10px}.top-corridors>.workbench-label{font-size:7px}.top-corridors>button{padding:13px 0}.corridor-names{font-size:10px}.corridor-rank{font-size:8px}.top-corridors strong{font-size:10px}.node-color-control>label{font-size:9px}.node-color-control select{font-size:9px;padding:10px}.globe-coverage-note{font-size:9px}.globe-coverage-note p{font-size:8px}.globe-detail-card h3{font-size:19px}.globe-detail-card>p{font-size:9px}.observed-balance>div{font-size:9px;padding:9px 0}.observed-balance strong{font-size:10px}.focus-action{font-size:10px}.globe-detail-card>.workbench-label{font-size:7px}.route-breakdown>div{font-size:9px}.route-breakdown strong{font-size:9px}.endpoint-focus>button{font-size:8px}.balance-legend{font-size:7px}.globe-method-note{font-size:7px}.globe-notices{padding:12px 15px}.globe-notices p{font-size:8px}.workbench-loading{font-size:8px;top:44%}}
+
+.route-tools {
+  display: flex;
+  align-items: end;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+  position: relative;
+  font-size: 12px;
+}
+.route-tools label { display: grid; gap: 5px; }
+.route-tools :is(input,select,button) {
+  background: var(--paper);
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--navy);
+  font: inherit;
+}
+.route-results {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  display: grid;
+  gap: 3px;
+  padding: 10px;
+  background: var(--paper);
+  border-radius: 8px;
+  box-shadow: 0 8px 30px #19374120;
+  z-index: 10;
+}
+.route-results button { text-align: left; }
+.route-results button:hover { background: #e8f3ee; }
+.product-stack { display: flex; height: 7px; margin-top: 12px; overflow: hidden; border-radius: 4px; }
+.route-breakdown span, .route-breakdown strong { font-size: 11px; color: #345957; }
+.route-breakdown > div { align-items: center; }

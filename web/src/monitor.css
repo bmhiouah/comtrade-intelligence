@@ -1,0 +1,51 @@
+.gas-monitor {
+  background: var(--paper);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: clamp(16px, 3vw, 36px);
+  line-height: 1.6;
+}
+.gas-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin: 20px 0 6px;
+}
+.gas-heading:first-child { margin-top: 0; }
+.gas-monitor h2 { font-size: 24px; font-weight: 550; }
+.gas-monitor p, .gas-heading span { color: #536d70; font-size: 13px; }
+.gas-monitor .gas-warning { background: #f9eed8; color: #80571d; padding: 12px; margin-top: 18px; }
+.gas-table { overflow-x: auto; margin: 16px 0 28px; }
+.gas-table table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.gas-table th, .gas-table td { text-align: right; padding: 12px; border-bottom: 1px solid var(--border); }
+.gas-table th { background: #edf3ef; font-size: 12px; }
+.gas-table :is(th,td):first-child { text-align: left; }
+.gas-table summary { cursor: pointer; padding: 12px 0; }
+.gas-chart { height: 160px; display: flex; gap: 3px; margin-top: 16px; border-bottom: 1px solid var(--border); }
+.gas-chart div { flex: 1; position: relative; }
+.gas-chart b, .gas-chart i { position: absolute; width: 100%; left: 0; bottom: 0; background: var(--teal); }
+.gas-chart i { height: 3px; background: var(--amber); }
+.gas-chart + .gas-heading { margin-top: 4px; }
+.gas-monitor select { padding: 8px; border: 1px solid var(--border); border-radius: 6px; background: white; }
+.tabs { flex-wrap: wrap; }
+
+.exposure { margin-top: 18px; }
+.exposure meter { display: block; width: 100%; max-width: 180px; margin-left: auto; }
+.exposure tr.active { background: #edf3ef; }
+.exposure button[aria-pressed=true], .exposure td button:hover { color: #23766b; font-weight: 600; }
+.supplier-history { display: flex; flex-wrap: wrap; gap: 16px; }
+.supplier-history strong { margin-left: 10px; }
+
+.gas-brief { padding: 16px; background: #edf3ef; margin: 16px 0; border-radius: 8px; }
+.gas-brief strong { font-weight: 600; }
+
+.gas-evidence { display: grid; grid-template-columns: minmax(240px, 1fr) minmax(0, 2fr); align-items: center; gap: 20px; }
+.italy-map { margin: 16px 0; }
+.italy-map canvas { width: 100%; border-radius: 8px; }
+.italy-map figcaption { color: #536d70; font-size: 11px; }
+@media(max-width: 870px) {
+  .gas-evidence { display: block; }
+  .italy-map { max-width: 380px; }
+}

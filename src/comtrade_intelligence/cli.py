@@ -38,6 +38,7 @@ def parser() -> argparse.ArgumentParser:
     run.add_argument("--mode", choices=["preview", "authenticated"])
     sub.add_parser("status", help="Inspecter la base locale sans réseau")
     sub.add_parser("energy-plan", help="Planifier HS27 mondial annuel 2024/2025 à partir des disponibilités officielles")
+    sub.add_parser("italy-collect", help="Refresh Italian gas entry flows and schedules")
     collect = sub.add_parser("energy-collect", help="Collecter/reprendre le périmètre mondial planifié")
     collect.add_argument("--refresh", action="store_true")
     sub.add_parser("coverage", help="Rapport de couverture du périmètre sélectionné")
@@ -66,6 +67,10 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s")
     try:
+        if args.command == "italy-collect":
+            from .italy import collect
+            collect(PROJECT / "data/italy.sqlite3")
+            return 0
         if args.command == "configure-key":
             configure_key(PROJECT)
             print("Clé enregistrée localement, permissions privées; .env ignoré par Git.")

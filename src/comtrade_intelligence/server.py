@@ -107,22 +107,39 @@ class ExplorerData:
         return result
 
     @staticmethod
-    def _scope(db: sqlite3.Connection, year: str | None = None) -> str | None:
+    def _scopes(db: sqlite3.Connection) -> dict[str, str]:
+        """Prefer verified annual batches over new, incomplete imports."""
+        available = {}
         if not _table(db, "scopes"):
-            return None
+            return available
+        if _table(db, "published_scopes"):
+            for sid, summary in db.execute("SELECT scope_id,summary FROM published_scopes ORDER BY published_at DESC"):
+                for year in json.loads(summary)["periods"]:
+                    available.setdefault(str(year), sid)
         for row in db.execute("SELECT id,plan_json FROM scopes ORDER BY updated_at DESC,id DESC"):
+            if row[0] in available.values():
+                continue
             plan = json.loads(row[1])
-            if (str(plan.get("chapter")) == "27" and plan.get("partners") in ("all", "all_including_world")
-                    and (year is None or year in [str(x) for x in plan.get("periods", [])])):
-                return row[0]
-        return None
+            if str(plan.get("chapter")) != "27" or plan.get("partners") not in ("all", "all_including_world"):
+                continue
+            if plan.get("requires_source_check") and not report_scope(db, row[0])["all_verified"]:
+                continue
+            for period in plan.get("periods", []):
+                available.setdefault(str(period), row[0])
+        return available
+
+    @staticmethod
+    def _scope(db: sqlite3.Connection, year: str | None = None) -> str | None:
+        scopes = ExplorerData._scopes(db)
+        return scopes.get(year if year else max(scopes, default=""))
 
     @staticmethod
     def _coverage(db: sqlite3.Connection, scope_id: str | None) -> dict:
         if scope_id is None:
             return {"state": "smoke_test", "all_verified": False, "scope_id": None,
                     "note": "Initial verification sample with limited coverage."}
-        report = report_scope(db, scope_id)
+        snapshot = ExplorerData._publication(db, scope_id)
+        report = snapshot or report_scope(db, scope_id)
         verified = report["counts"]["verified_nonempty"] + report["counts"]["verified_empty"]
         state = ("verified" if report["all_verified"] else "collecting" if report["counts"]["running"]
                  else "partial" if verified or report["current_rows"] else "not_collected")
@@ -131,10 +148,23 @@ class ExplorerData:
                   "all_source_available", "unknown_source_count", "missing_plan_dataset_count",
                   "requires_source_check", "source_revision_verified")
         return {key: report[key] for key in fields} | {
+            "published_at": report.get("published_at"),
             "state": state, "verified_partitions": verified,
             "progress": verified / report["partition_count"] if report["partition_count"] else 0,
             "dataset_states": report["dataset_states"],
             "note": "Coverage of available annual HS data."}
+
+    @staticmethod
+    def _publication(db, scope_id):
+        if scope_id and _table(db, "published_scopes"):
+            row = db.execute("SELECT summary FROM published_scopes WHERE scope_id=?", (scope_id,)).fetchone()
+            if row:
+                return json.loads(row[0])
+        return None
+
+    @staticmethod
+    def _source(db, scope_id):
+        return "published_trades" if ExplorerData._publication(db, scope_id) else "current_trades"
 
     @staticmethod
     def _selection_sql(db: sqlite3.Connection, scope_id: str | None) -> tuple[str, list]:
@@ -142,6 +172,9 @@ class ExplorerData:
                       "product_code LIKE '27%'", "flow IN ('M','X')"]
         params = []
         if scope_id is not None:
+            if ExplorerData._publication(db, scope_id):
+                conditions.append("scope_id=?")
+                params.append(scope_id)
             conditions.append("partition_id IN (SELECT partition_id FROM scope_members WHERE scope_id=? AND role='detail')")
             params.append(scope_id)
         else:
@@ -155,15 +188,17 @@ class ExplorerData:
     def meta(self) -> dict:
         with closing(self.connect()) as db, read_snapshot(db):
             countries = self._countries(db)
-            scope_id = self._scope(db)
+            scopes = self._scopes(db)
+            scope_id = scopes.get(max(scopes, default=""))
             where, params = self._selection_sql(db, scope_id)
-            counts = db.execute(f"SELECT count(*),sum(CASE WHEN partner_code<>0 THEN 1 ELSE 0 END) FROM current_trades WHERE {where}", params).fetchone()
+            counts = db.execute(f"SELECT count(*),sum(CASE WHEN partner_code<>0 THEN 1 ELSE 0 END) FROM {self._source(db, scope_id)} WHERE {where}", params).fetchone()
             years = {str(row[0]) for row in db.execute("SELECT DISTINCT period FROM current_trades WHERE frequency='A'") if re.fullmatch(r"\d{4}", str(row[0]))}
             products = {row[0]: row[1] or row[0] for row in db.execute(
-                f"SELECT product_code,max(json_extract(record_json,'$.cmdDesc')) FROM current_trades WHERE {where} GROUP BY product_code", params)}
-            if scope_id:
-                plan = json.loads(db.execute("SELECT plan_json FROM scopes WHERE id=?", (scope_id,)).fetchone()[0])
-                years.update(str(x) for x in plan.get("periods", []))
+                f"SELECT product_code,max(json_extract(record_json,'$.cmdDesc')) FROM {self._source(db, scope_id)} WHERE {where} GROUP BY product_code", params)}
+            if scopes:
+                years = set(scopes)
+            for sid in set(scopes.values()):
+                plan = json.loads(db.execute("SELECT plan_json FROM scopes WHERE id=?", (sid,)).fetchone()[0])
                 for catalogue in plan.get("product_catalogue", {}).values():
                     for product in catalogue:
                         products[product["code"]] = product.get("description") or product["code"]
@@ -200,7 +235,7 @@ class ExplorerData:
             if selected_reporter != "all":
                 where += " AND reporter_code=?"
                 params.append(selected_reporter)
-            rows = list(db.execute(f"SELECT reporter_code,partner_code,primary_value_usd,classification,fetched_at FROM current_trades WHERE {where}", params))
+            rows = list(db.execute(f"SELECT reporter_code,partner_code,primary_value_usd,classification,fetched_at FROM {self._source(db, scope_id)} WHERE {where}", params))
             aggregate_areas = [r for r in rows if r[1] != 0 and (countries.get(r[0], {}).get("is_group") or countries.get(r[1], {}).get("is_group"))]
             bilateral = [r for r in rows if r[1] != 0 and r not in aggregate_areas]
             world = [{"reporter": r[0], "partner": 0, "flow": flow, "value": r[2],
@@ -305,18 +340,28 @@ def make_handler(database: Path, static_root: Path | None = None,
             try:
                 if parsed.path == "/api/health":
                     self._json(200, {"status": "ok", "read_only": True, "app": "comtrade-intelligence"}, head)
+                elif parsed.path == "/api/exposure":
+                    from .exposure import exposure
+                    query = urllib.parse.parse_qs(parsed.query)
+                    if set(query) != {"reporter", "product", "year"} or any(len(v) != 1 for v in query.values()):
+                        raise ValueError("Invalid exposure query")
+                    self._json(200, exposure(data, **{k: v[0] for k, v in query.items()}), head)
+                elif parsed.path == "/api/italy":
+                    from .italy import monitor
+                    self._json(200, monitor(data.database.with_name("italy.sqlite3")), head)
                 elif parsed.path == "/api/meta":
                     self._json(200, data.meta(), head)
                 elif parsed.path == "/api/globe":
                     from .globe_data import globe_view
                     query = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
-                    if set(query) - {"year", "families", "flow", "grouping", "focus", "limit"} or any(len(v) != 1 for v in query.values()):
+                    if set(query) - {"year", "families", "flow", "grouping", "focus", "limit", "direction", "pin"} or any(len(v) != 1 for v in query.values()):
                         raise ValueError("Paramètres inconnus ou répétés")
                     families = query.get("families")
                     families = families[0].split(",") if families and families[0] else ([] if families else None)
                     self._json(200, globe_view(data, query.get("year", [""])[0], families,
                                query.get("flow", ["M"])[0], query.get("grouping", ["eu27"])[0],
-                               query.get("focus", ["all"])[0], int(query.get("limit", ["25"])[0])), head)
+                               query.get("focus", ["all"])[0], int(query.get("limit", ["25"])[0]),
+                               query.get("direction", ["both"])[0], query.get("pin", [""])[0]), head)
                 elif parsed.path == "/api/view":
                     query = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
                     if set(query) - {"year", "product", "flow", "reporter", "limit"} or any(len(v) != 1 for v in query.values()):

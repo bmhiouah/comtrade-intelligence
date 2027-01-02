@@ -1,0 +1,25 @@
+# Périmètre explicite : thème Énergie de Comtrade = chapitre HS 27.
+# Les feuilles sont déduites du référentiel de la révision déclarée par chaque pays.
+scope_kind = "energy_global"
+name = "energy-world-2020-2021"
+database = "../data/comtrade.sqlite3"
+classification = "HS"
+frequency = "A"
+periods = ["2020", "2021"]
+chapter = "27"
+reporters = "all"
+# Tous les partenaires séparément, y compris le total Monde (0).
+# Le total Monde et les lignes bilatérales ne doivent jamais être additionnés.
+partners = "all"
+flows = ["M", "X"]
+reporter_batch_size = 5
+
+[api]
+mode = "authenticated"
+max_records = 100000
+# Free official API rate: 1 call/second; use a two-second minimum plus Retry-After.
+min_interval_seconds = 2.0
+max_attempts = 4
+timeout_seconds = 120.0
+daily_request_budget = 450
+max_partitions = 1000

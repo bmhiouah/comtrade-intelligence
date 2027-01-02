@@ -88,6 +88,13 @@ CREATE INDEX IF NOT EXISTS idx_evidence_partition ON partition_evidence(partitio
 CREATE TABLE IF NOT EXISTS request_slots (id INTEGER PRIMARY KEY, reserved_at REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_slots_time ON request_slots(reserved_at);
 CREATE INDEX IF NOT EXISTS idx_current_partition ON current_records(partition_id);
+CREATE TABLE IF NOT EXISTS published_scopes (
+ scope_id TEXT PRIMARY KEY REFERENCES scopes(id), published_at TEXT NOT NULL, summary TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS published_members (
+ scope_id TEXT NOT NULL REFERENCES published_scopes(scope_id), partition_id TEXT NOT NULL,
+ response_id INTEGER NOT NULL REFERENCES raw_responses(id), PRIMARY KEY(scope_id,partition_id)
+);
 CREATE VIEW IF NOT EXISTS current_trades AS
 SELECT c.trade_key, c.partition_id, c.version_id, c.response_id,
  r.fetched_at, r.url AS source_url,
@@ -128,6 +135,19 @@ SELECT c.trade_key, c.partition_id, c.version_id, c.response_id,
  v.record_json
 FROM current_records c JOIN trade_versions v ON v.id=c.version_id
 JOIN raw_responses r ON r.id=c.response_id;
+CREATE VIEW IF NOT EXISTS published_trades AS
+SELECT c.scope_id, v.trade_key, c.partition_id, v.id AS version_id, c.response_id,
+ r.fetched_at, json_extract(v.record_json, '$.access_mode') AS access_mode,
+ json_extract(v.record_json, '$.freqCode') AS frequency,
+ json_extract(v.record_json, '$.period') AS period,
+ json_extract(v.record_json, '$.classificationCode') AS classification,
+ json_extract(v.record_json, '$.reporterCode') AS reporter_code,
+ json_extract(v.record_json, '$.partnerCode') AS partner_code,
+ json_extract(v.record_json, '$.flowCode') AS flow,
+ json_extract(v.record_json, '$.cmdCode') AS product_code,
+ json_extract(v.record_json, '$.primaryValue') AS primary_value_usd, v.record_json
+FROM published_members c JOIN response_rows rr ON rr.response_id=c.response_id
+JOIN trade_versions v ON v.id=rr.version_id JOIN raw_responses r ON r.id=c.response_id;
 """
 
 
