@@ -114,6 +114,22 @@ class CoverageTests(unittest.TestCase):
         self.assertFalse(report["all_verified"])
         self.assertEqual(report["current_rows"], 1)
 
+    def test_annual_scope_can_include_a_sample_key_without_double_counting(self):
+        sample = self.partition("270900", reporter=251)
+        annual = self.partition("270900", period="2023")
+        self.accept(sample, [record("same")])
+        sid = self.scope([(annual, "detail")], plan={"scope_kind": "energy_global", "periods": ["2023"]})
+        row = record("same") | {"record_role": "detail"}
+        row["record_hash"] = digest(canonical(row))
+        self.accept(annual, [row])
+        self.assertTrue(report_scope(self.store.db, sid)["all_verified"])
+        self.assertEqual(report_scope(self.store.db, sid)["current_rows"], 1)
+        self.assertTrue(self.store.completed(sample, require_verified=True))
+        other = self.partition("270900", reporter=380)
+        self.scope([(other, "detail")], key="another", plan={"scope_kind": "energy_global"})
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.accept(other, [row])
+
     def test_published_snapshot_survives_failed_refresh(self):
         from comtrade_intelligence.collector import publish
         pid = self.partition("270900")

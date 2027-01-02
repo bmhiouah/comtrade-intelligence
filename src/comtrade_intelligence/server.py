@@ -122,6 +122,8 @@ class ExplorerData:
             plan = json.loads(row[1])
             if str(plan.get("chapter")) != "27" or plan.get("partners") not in ("all", "all_including_world"):
                 continue
+            if plan.get("requires_source_check") and not plan.get("source_revision_verified"):
+                continue
             if plan.get("requires_source_check") and not report_scope(db, row[0])["all_verified"]:
                 continue
             for period in plan.get("periods", []):
@@ -149,6 +151,8 @@ class ExplorerData:
                   "requires_source_check", "source_revision_verified")
         return {key: report[key] for key in fields} | {
             "published_at": report.get("published_at"),
+            "annual": report.get("annual", {}),
+            "controls": report.get("controls", {}),
             "state": state, "verified_partitions": verified,
             "progress": verified / report["partition_count"] if report["partition_count"] else 0,
             "dataset_states": report["dataset_states"],
@@ -207,7 +211,18 @@ class ExplorerData:
                     code = str(row.get("id", ""))
                     if re.fullmatch(r"27\d{4}", code):
                         products[code] = row.get("text", code)
-            return {"years": sorted(years), "products": [{"code": code, "label": label} for code, label in sorted(products.items())],
+            jobs = []
+            if _table(db, "scopes"):
+                for sid, name, info in db.execute("SELECT id,name,plan_json FROM scopes ORDER BY updated_at DESC"):
+                    plan = json.loads(info)
+                    if plan.get("scope_kind") != "energy_global":
+                        continue
+                    report = report_scope(db, sid)
+                    jobs.append({"name": name, "periods": plan["periods"], "verified": report["all_verified"],
+                                 "batches": report["partition_count"],
+                                 "completed": report["counts"]["verified_nonempty"] + report["counts"]["verified_empty"],
+                                 "failed": report["counts"]["failed"]})
+            return {"jobs": jobs, "years": sorted(years), "products": [{"code": code, "label": label} for code, label in sorted(products.items())],
                     "reporters": sorted(countries.values(), key=lambda row: row["name"]),
                     "counts": {"records": counts[0], "bilateral_records": counts[1] or 0},
                     "coverage": self._coverage(db, scope_id),
@@ -229,6 +244,8 @@ class ExplorerData:
         with closing(self.connect()) as db, read_snapshot(db):
             countries = self._countries(db)
             scope_id = self._scope(db, year)
+            if scope_id is None and self._scopes(db):
+                raise ValueError("Year unavailable")
             where, params = self._selection_sql(db, scope_id)
             where += " AND period=? AND product_code=? AND flow=?"
             params += [year, product, flow]
@@ -326,7 +343,7 @@ def make_handler(database: Path, static_root: Path | None = None,
             self._get(False)
 
         def do_POST(self):
-            self._json(405, {"error": "Service en lecture seule"})
+            self._json(405, {"error": "Read-only service"})
 
         do_PUT = do_POST
         do_PATCH = do_POST
@@ -334,7 +351,7 @@ def make_handler(database: Path, static_root: Path | None = None,
 
         def _get(self, head: bool):
             if not self._local():
-                self._json(403, {"error": "Accès réservé à l’origine locale du service"}, head)
+                self._json(403, {"error": "Local origin required"}, head)
                 return
             parsed = urllib.parse.urlsplit(self.path)
             try:

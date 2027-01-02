@@ -2,6 +2,7 @@ import React, { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { countryName, getJSON, isGeoNode, money, number, percent, usableLinks } from './format.js';
 import Exposure from './Exposure.jsx';
 import ItalyMonitor from './ItalyMonitor.jsx';
+import {directTrade} from './networkFocus.js';
 import Network from './Network.jsx';
 import GlobeWorkbench from './GlobeWorkbench.jsx';
 
@@ -44,22 +45,23 @@ function EmptyState({ title, children, compact = false }) {
 }
 
 function CountryPanel({ node, view, onClose, onReporter, canReport }) {
-  const countryLinks = (view.links || []).filter(l => String(l.source) === String(node.code) || String(l.target) === String(node.code));
+  const countryLinks = directTrade(view, node).links;
   const total = countryLinks.reduce((sum, l) => sum + (l.value == null ? 0 : Number(l.value) || 0), 0);
   const inbound = countryLinks.filter(l => String(l.target) === String(node.code)).reduce((s, l) => s + (Number(l.value) || 0), 0);
   const outbound = countryLinks.filter(l => String(l.source) === String(node.code)).reduce((s, l) => s + (Number(l.value) || 0), 0);
-  return <div className="country-panel"><div className="section-label">SELECTED COUNTRY<button className="icon-button" aria-label="Close country details" onClick={onClose}><Icon name="cross" size={16}/></button></div><div className="country-heading"><span className="country-initial">{node.iso || '·'}</span><h3>{countryName(node)}</h3></div><div className="country-total">{money(total)}</div><p className="small-copy">Selected bilateral trade value for this country.</p><div className="country-split"><div><span>Inflows</span><strong>{money(inbound)}</strong></div><div><span>Outflows</span><strong>{money(outbound)}</strong></div></div>{canReport && <button className="text-button" onClick={() => onReporter(String(node.code))}>Set as reporter <Icon name="arrow" size={16}/></button>}</div>;
+  return <div className="country-panel"><div className="section-label">SELECTED COUNTRY<button className="icon-button" aria-label="Close country details" onClick={onClose}><Icon name="cross" size={16}/></button></div><div className="country-heading"><span className="country-initial">{node.iso || '·'}</span><h3>{countryName(node)}</h3></div><div className="country-total">{money(total)}</div><p className="small-copy">Direct trade across the available links.</p><div className="country-split"><div><span>Inflows</span><strong>{money(inbound)}</strong></div><div><span>Outflows</span><strong>{money(outbound)}</strong></div></div>{canReport && <button className="text-button" onClick={() => onReporter(String(node.code))}>Set as reporter <Icon name="arrow" size={16}/></button>}</div>;
 }
 
 function PartnerPanel({ view, selected, onSelect, onReporter, reporters }) {
-  const partners = view.top_partners || [];
+  const focus = selected && directTrade(view, selected);
+  const partners = focus ? focus.partners.map(p => ({...p, share: focus.total ? p.value / focus.total : null})) : view.top_partners || [];
   const nodes = view.nodes || [];
-  const denominator = 'Share of selected bilateral trade value.';
+  const denominator = focus ? 'Share of this country’s direct trade in the selection.' : 'Share of selected bilateral trade value.';
   return <aside className="insights-panel">
     {selected && <CountryPanel node={selected} view={view} onClose={() => onSelect(null)} onReporter={onReporter} canReport={reporters.some(r => String(r.code) === String(selected.code))}/>}
-    <div className="insights-heading"><div><div className="section-label">TRADE FLOWS</div><h3>Top partners</h3></div><Icon name="chart"/></div>
+    <div className="insights-heading"><div><div className="section-label">TRADE FLOWS</div><h3>{focus ? "Direct partners" : "Top partners"}</h3></div><Icon name="chart"/></div>
     <p className="small-copy">Ranked by observed trade value.</p>
-    {partners.length ? <div className="partner-list">{partners.slice(0, 6).map((p, i) => <button key={`${p.code}-${i}`} className={`partner ${selected && String(selected.code) === String(p.code) ? 'active' : ''}`} onClick={() => onSelect(nodes.find(n => String(n.code) === String(p.code)) || p)}><div className="partner-label"><span className="partner-rank">{String(i + 1).padStart(2, '0')}</span><span className="partner-name">{p.name || `Zone ${p.code}`}</span><strong>{money(p.value)}</strong></div><div className="partner-bottom"><div className="bar-track"><div style={{ width: `${Math.min(100, Math.max(0, Number(p.share) * 100 || 0))}%` }}/></div><span>{percent(p.share)}</span></div></button>)}</div> : <EmptyState title="No bilateral breakdown" compact>Partner rankings require bilateral data.</EmptyState>}
+    {partners.length ? <div className="partner-list">{partners.slice(0, focus ? 12 : 6).map((p, i) => <button key={`${p.code}-${i}`} className={`partner ${selected && String(selected.code) === String(p.code) ? 'active' : ''}`} onClick={() => onSelect(nodes.find(n => String(n.code) === String(p.code)) || p)}><div className="partner-label"><span className="partner-rank">{String(i + 1).padStart(2, '0')}</span><span className="partner-name">{p.name || `Zone ${p.code}`}</span><strong>{money(p.value)}</strong></div><div className="partner-bottom"><div className="bar-track"><div style={{ width: `${Math.min(100, Math.max(0, Number(p.share) * 100 || 0))}%` }}/></div><span>{percent(p.share)}</span></div></button>)}</div> : <EmptyState title="No bilateral breakdown" compact>Partner rankings require bilateral data.</EmptyState>}
     <div className="denominator-note"><Icon name="info" size={16}/><span>{denominator}</span></div>
     <div className="reading-note"><span className="note-kicker">COMPARISON NOTES</span><p>Missing links indicate unobserved trade.</p></div>
   </aside>;
@@ -70,6 +72,10 @@ function Coverage({ meta, view }) {
   const stats = view.stats || {};
   const worlds = view.world_totals || [];
   const fields = [
+    ['Selected year', view.selection?.year],
+    ['Available reporters', number(coverage.annual?.[view.selection?.year]?.available)],
+    ['Unavailable datasets', number(coverage.annual?.[view.selection?.year]?.unavailable)],
+    ['HS revisions', coverage.annual?.[view.selection?.year]?.revisions?.join(', ') || '—'],
     ['Published', coverage.published_at ? new Date(coverage.published_at).toLocaleString('en-GB') : 'Unavailable'],
     ['Verified batches', number(coverage.verified_partitions) + ' / ' + number(coverage.partition_count)],
     ['Source records', number(coverage.expected_rows)],
@@ -81,10 +87,17 @@ function Coverage({ meta, view }) {
     ['Missing values', number(stats.missing_values)],
     ['Unmapped records', number(stats.unmapped_records)],
     ['Available World totals', number(worlds.length)],
-    ['Local records', number(meta.counts?.records)],
-    ['Bilateral records', number(meta.counts?.bilateral_records)],
+    ['Records in latest verified scope', number(meta.counts?.records)],
+    ['Bilateral records in latest scope', number(meta.counts?.bilateral_records)],
   ];
-  return <div className="coverage-layout"><section className="method-card"><div className="section-label">DATA COVERAGE</div><h2>Coverage of this selection</h2><p>Each view uses locally available records. Check coverage before comparing countries.</p><div className="coverage-table">{fields.map(([label, value]) => <div key={label}><span>{label}</span><strong>{value}</strong></div>)}</div>{coverage.message && <p className="coverage-message">{coverage.message}</p>}</section><section className="method-card method-rules"><div className="section-label">METHOD</div><h3>How to read the data</h3><ol><li><strong>Trade direction</strong><p>Imports run from partner to reporter. Exports run from reporter to partner. Each view uses one reporting side.</p></li><li><strong>Observed exposure</strong><p>Partner shares use the observed bilateral value for the selected product and flow.</p></li><li><strong>World totals</strong><p>World totals (code 0) are shown separately from bilateral trade.</p></li></ol><div className="source-box"><Icon name="database"/><div><strong>UN Comtrade · local SQLite database</strong><span>Trade values in current USD.</span></div></div></section></div>;
+  const control = coverage.controls?.[view.selection?.year + ':' + view.selection?.flow + ':world'];
+  return <div className="coverage-layout"><section className="method-card"><div className="section-label">DATA COVERAGE</div><h2>Coverage of this selection</h2><p>Each view uses locally available records. Check coverage before comparing countries.</p><div className="coverage-table">{fields.map(([label, value]) => <div key={label}><span>{label}</span><strong>{value}</strong></div>)}</div>{coverage.message && <p className="coverage-message">{coverage.message}</p>}</section><section className="method-card method-rules"><div className="section-label">METHOD</div><h3>How to read the data</h3><ol><li><strong>Trade direction</strong><p>Imports run from partner to reporter. Exports run from reporter to partner. Each view uses one reporting side.</p></li><li><strong>Observed exposure</strong><p>Partner shares use the observed bilateral value for the selected product and flow.</p></li><li><strong>World totals</strong><p>World totals (code 0) are shown separately from bilateral trade.</p></li></ol><h3>Annual collections</h3>
+    <div className="coverage-table">{meta.jobs?.map(job=><div key={job.name}>
+      <span>{job.periods.join('–')} · {job.verified ? 'Verified' : job.failed ? 'Paused' : 'Pending verification'}</span>
+      <strong>{job.completed} / {job.batches} batches</strong>
+    </div>)}</div>
+    {control && <p>World chapter totals matched {number(control.matched_cells)} of {number(control.control_cells)} control cells. Differences may arise from withheld detail or reporting conventions.</p>}
+    <div className="source-box"><Icon name="database"/><div><strong>UN Comtrade · local SQLite database</strong><span>Trade values in current USD.</span></div></div></section></div>;
 }
 
 export default function App() {
@@ -123,6 +136,14 @@ export default function App() {
     return () => controller.abort();
   }, [selection, tab]);
 
+  useEffect(() => {
+    if (tab !== 'coverage') return;
+    const controller = new AbortController();
+    getJSON('/api/meta',controller.signal).then(setMeta).catch(error=>{
+      if (error.name !== 'AbortError') setError(error.message);
+    });
+    return () => controller.abort();
+  }, [tab]);
   const change = (key, value) => setSelection(current => ({ ...current, [key]: value }));
   const links = useMemo(() => usableLinks(view), [view]);
   const geoCount = useMemo(() => new Set(links.flatMap(l => [String(l.source), String(l.target)])).size, [links]);
@@ -151,7 +172,7 @@ export default function App() {
       {meta && tab === 'globe' && <section id="panel-globe" role="tabpanel" aria-labelledby="tab-globe"><GlobeWorkbench meta={meta} initialFocus={globeFocus} onFocus={setGlobeFocus} initialYear={globeYear} onYear={setGlobeYear} onNetwork={(reporter,year)=>{setSelection({...selection, reporter,year,flow:"M",product:"271121"});setTab("network");}}/></section>}
       {view && !error && tab !== 'globe' && tab !== 'italy' && <>
         <section id={`panel-${tab}`} role="tabpanel" aria-labelledby={`tab-${tab}`} className={`view-content ${loading ? 'is-loading' : ''}`} aria-busy={loading}>
-          {tab === 'coverage' ? <Coverage meta={meta} view={view}/> : <div className="explorer-grid"><div className={`visual-card ${tab === 'globe' ? 'globe-card' : 'network-card'}`}><div className="visual-heading"><div><div className="section-label">{tab === 'globe' ? 'GEOGRAPHY' : 'TRADE RELATIONSHIPS'}</div><h2>{tab === 'globe' ? 'Trade routes' : 'Trading partners'}</h2><p>{product?.label || product?.label_fr || product?.name || `Product HS ${selection.product}`}</p></div><span className="visual-live"><span/>{selection.year}</span></div>{tab === 'globe' ? <Suspense fallback={<div className="globe-loading">Loading globe…</div>}><Globe view={view} selected={selected} onSelect={setSelected}/></Suspense> : <Network view={view} selected={selected} onSelect={setSelected}/>}{!links.length && <div className="no-arcs-note"><Icon name="info" size={18}/><div><strong>No bilateral routes available</strong><span>{view.world_totals?.length ? 'World totals are available without partner details.' : 'No mappable links in this selection.'}</span></div></div>}<div className="visual-footer"><div><span className="legend-line"/>{selection.flow === 'M' ? 'Partner → reporter' : 'Reporter → partner'}</div><span>{tab === 'globe' ? 'Drag to rotate · scroll to zoom' : 'Drag a country · click to select'}</span></div></div><PartnerPanel view={view} selected={selected} onSelect={setSelected} onReporter={value => change('reporter', value)} reporters={meta.reporters}/></div>}
+          {tab === 'coverage' ? <Coverage meta={meta} view={view}/> : <div className="explorer-grid"><div className={`visual-card ${tab === 'globe' ? 'globe-card' : 'network-card'}`}><div className="visual-heading"><div><div className="section-label">{tab === 'globe' ? 'GEOGRAPHY' : 'TRADE RELATIONSHIPS'}</div><h2>{tab === 'globe' ? 'Trade routes' : selected ? countryName(selected) + ' · direct trade' : 'Trading partners'}</h2><p>{product?.label || product?.label_fr || product?.name || `Product HS ${selection.product}`}</p></div><span className="visual-live"><span/>{selection.year}</span></div>{tab === 'globe' ? <Suspense fallback={<div className="globe-loading">Loading globe…</div>}><Globe view={view} selected={selected} onSelect={setSelected}/></Suspense> : <Network view={view} selected={selected} onSelect={setSelected}/>}{!links.length && <div className="no-arcs-note"><Icon name="info" size={18}/><div><strong>No bilateral routes available</strong><span>{view.world_totals?.length ? 'World totals are available without partner details.' : 'No mappable links in this selection.'}</span></div></div>}<div className="visual-footer"><div><span className="legend-line"/>{selection.flow === 'M' ? 'Partner → reporter' : 'Reporter → partner'}</div><span>{tab === 'globe' ? 'Drag to rotate · scroll to zoom' : selected ? 'Click the center again or close its details to restore all countries' : 'Drag a country · click to focus'}</span></div></div><PartnerPanel view={view} selected={selected} onSelect={node=>setSelected(node && String(node.code) === String(selected?.code) ? null : node)} onReporter={value => change('reporter', value)} reporters={meta.reporters}/></div>}
         </section>
       </>}
       {tab === 'network' && selection?.reporter !== 'all' && selection?.flow === 'M' && !error &&

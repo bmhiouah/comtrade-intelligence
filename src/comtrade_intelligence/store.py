@@ -42,9 +42,10 @@ CREATE TABLE IF NOT EXISTS response_rows (
  PRIMARY KEY(response_id, version_id)
 );
 CREATE TABLE IF NOT EXISTS current_records (
- trade_key TEXT PRIMARY KEY, partition_id TEXT NOT NULL REFERENCES partitions(id),
+ trade_key TEXT NOT NULL, partition_id TEXT NOT NULL REFERENCES partitions(id),
  version_id INTEGER NOT NULL REFERENCES trade_versions(id),
- response_id INTEGER NOT NULL REFERENCES raw_responses(id)
+ response_id INTEGER NOT NULL REFERENCES raw_responses(id),
+ PRIMARY KEY(trade_key,partition_id)
 );
 CREATE TABLE IF NOT EXISTS reference_snapshots (
  name TEXT NOT NULL, response_id INTEGER NOT NULL REFERENCES raw_responses(id),
@@ -186,6 +187,27 @@ class Store:
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=FULL")
         self.db.executescript(SCHEMA)
+        if sum(row[5] > 0 for row in self.db.execute("PRAGMA table_info(current_records)")) == 1:
+            self._migrate_ownership()
+
+    def _migrate_ownership(self):
+        """Preserve legacy samples separately from verified annual collections."""
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            if sum(row[5] > 0 for row in self.db.execute("PRAGMA table_info(current_records)")) != 1:
+                return
+            self.db.execute("""CREATE TABLE current_records_new (
+                trade_key TEXT NOT NULL, partition_id TEXT NOT NULL REFERENCES partitions(id),
+                version_id INTEGER NOT NULL REFERENCES trade_versions(id),
+                response_id INTEGER NOT NULL REFERENCES raw_responses(id),
+                PRIMARY KEY(trade_key,partition_id))""")
+            self.db.execute("INSERT INTO current_records_new SELECT * FROM current_records")
+            view = self.db.execute("SELECT sql FROM sqlite_master WHERE name='current_trades'").fetchone()[0]
+            self.db.execute("DROP VIEW current_trades")
+            self.db.execute("DROP TABLE current_records")
+            self.db.execute("ALTER TABLE current_records_new RENAME TO current_records")
+            self.db.execute("CREATE INDEX idx_current_partition ON current_records(partition_id)")
+            self.db.execute(view)
 
     def close(self) -> None:
         self.db.close()
@@ -309,14 +331,21 @@ class Store:
                             or source[3] == "rejected"):
                         raise ValueError("Provenance de réponse incompatible avec la preuve de comptage")
             self.db.execute("DELETE FROM current_records WHERE partition_id=?", (pid,))
+            annual = self.db.execute("""SELECT 1 FROM run_scopes r JOIN scope_members m USING(scope_id)
+                WHERE r.run_id=? AND m.partition_id=? AND json_extract(r.plan_json,'$.scope_kind')='energy_global'""",
+                (run_id, pid)).fetchone()
             for r in records:
+                owners = self.db.execute("""SELECT c.partition_id, json_extract(v.record_json,'$.record_role')
+                    FROM current_records c JOIN trade_versions v ON v.id=c.version_id
+                    WHERE c.trade_key=?""", (r["trade_key"],)).fetchall()
+                if owners and (not annual or any(owner[1] is not None for owner in owners)):
+                    raise sqlite3.IntegrityError("Overlapping trade selectors")
                 self.db.execute("""INSERT OR IGNORE INTO trade_versions
                    (trade_key,record_hash,record_json,first_response_id) VALUES (?,?,?,?)""",
                                 (r["trade_key"], r["record_hash"], canonical(r), response_id))
                 vid = self.db.execute("SELECT id FROM trade_versions WHERE trade_key=? AND record_hash=?",
                                       (r["trade_key"], r["record_hash"])).fetchone()[0]
-                # A second selector owning the same natural key is rejected rather
-                # than silently keeping overlapping/stale snapshots.
+                # The only allowed overlap is an archived sample and an annual source.
                 self.db.execute("INSERT INTO current_records VALUES (?,?,?,?)",
                                 (r["trade_key"], pid, vid, response_id))
                 self.db.execute("INSERT INTO response_rows VALUES (?,?)", (response_id, vid))

@@ -45,6 +45,8 @@ def globe_view(data, year, families=None, flow="M", grouping="eu27", focus="all"
     with closing(data.connect()) as db, read_snapshot(db):
         countries = data._countries(db)
         scope = data._scope(db, year)
+        if scope is None and data._scopes(db):
+            raise ValueError("Year unavailable")
         where, params = data._selection_sql(db, scope)
         rows = db.execute(f"SELECT reporter_code,partner_code,product_code,primary_value_usd FROM {data._source(db, scope)} WHERE {where} AND period=? AND flow=?", (*params, year, flow)).fetchall()
         coverage = data._coverage(db, scope)

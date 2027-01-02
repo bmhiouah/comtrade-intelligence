@@ -32,6 +32,17 @@ def publish(db, scope_id):
             return False
         summary = {k: v for k, v in report.items() if k not in ("partitions", "dataset_coverage", "plan")}
         summary["periods"] = report["plan"]["periods"]
+        summary["source_versions"] = [[period, code, version]
+                                      for (period, code), version in _datasets(report["plan"]).items()]
+        summary["annual"] = {}
+        for period in summary["periods"]:
+            entries = [entry for entry in report["dataset_coverage"] if str(entry["period"]) == period]
+            summary["annual"][period] = {
+                "available": sum(entry["state"] == "available" for entry in entries),
+                "unavailable": sum(entry["state"] == "no_dataset_available" for entry in entries),
+                "revisions": sorted({entry["classification"] for entry in entries if entry["classification"]}),
+            }
+        summary["controls"] = reconcile_chapter(db, scope_id).get("groups", {})
         summary["published_at"] = now()
         db.execute("""INSERT INTO published_scopes VALUES (?,?,?)
             ON CONFLICT(scope_id) DO UPDATE SET published_at=excluded.published_at,summary=excluded.summary""",
@@ -71,11 +82,22 @@ def energy_collect(cfg, key: str | None, *, plan_only: bool = False,
             store.finish_run(run, "planned")
             return report_scope(store.db, scope_id)
         old, new = _datasets(previous), _datasets(plan)
+        # Compare against the last verified plan when resuming an interrupted refresh.
+        published = store.db.execute("SELECT summary FROM published_scopes WHERE scope_id=?", (previous_id,)).fetchone()
+        publication = json.loads(published[0]) if published else None
+        if publication:
+            baseline = publication.get("source_versions")
+            if baseline is not None:
+                old = {(period, code): tuple(version) for period, code, version in baseline}
         changed = {k for k in old if old[k] != new.get(k)}
         completed = skipped = rows = 0
         for selection, pid in members:
             needs_refresh = refresh or any((selection.period, reporter) in changed
                                            for reporter in selection.reporters)
+            if needs_refresh and publication and not refresh:
+                completed_at = store.db.execute("SELECT updated_at FROM checkpoints WHERE partition_id=?", (pid,)).fetchone()
+                if completed_at and completed_at[0] > publication["published_at"] and _datasets(previous) == new:
+                    needs_refresh = False
             if not needs_refresh and store.completed(pid, require_verified=True):
                 skipped += 1
                 continue
