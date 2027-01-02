@@ -307,6 +307,16 @@ def make_handler(database: Path, static_root: Path | None = None,
                     self._json(200, {"status": "ok", "read_only": True, "app": "comtrade-intelligence"}, head)
                 elif parsed.path == "/api/meta":
                     self._json(200, data.meta(), head)
+                elif parsed.path == "/api/globe":
+                    from .globe_data import globe_view
+                    query = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
+                    if set(query) - {"year", "families", "flow", "grouping", "focus", "limit"} or any(len(v) != 1 for v in query.values()):
+                        raise ValueError("Paramètres inconnus ou répétés")
+                    families = query.get("families")
+                    families = families[0].split(",") if families and families[0] else ([] if families else None)
+                    self._json(200, globe_view(data, query.get("year", [""])[0], families,
+                               query.get("flow", ["M"])[0], query.get("grouping", ["eu27"])[0],
+                               query.get("focus", ["all"])[0], int(query.get("limit", ["25"])[0])), head)
                 elif parsed.path == "/api/view":
                     query = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
                     if set(query) - {"year", "product", "flow", "reporter", "limit"} or any(len(v) != 1 for v in query.values()):

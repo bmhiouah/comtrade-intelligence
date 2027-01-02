@@ -1,6 +1,7 @@
 import React, { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { countryName, getJSON, isGeoNode, money, number, percent, usableLinks } from './format.js';
 import Network from './Network.jsx';
+import GlobeWorkbench from './GlobeWorkbench.jsx';
 
 const Globe = lazy(() => import('./Globe.jsx'));
 const TABS = [ ['globe', 'Globe 3D', 'globe'], ['network', 'Réseau des échanges', 'network'], ['coverage', 'Couverture & méthode', 'layers'] ];
@@ -103,6 +104,7 @@ export default function App() {
 
   useEffect(() => {
     if (!selection?.year || !selection?.product) return;
+    if (tab === 'globe') { setLoading(false); return; }
     const controller = new AbortController();
     setLoading(true); setError(''); setSelected(null);
     getJSON(`/api/view?${new URLSearchParams(selection)}`, controller.signal).then(data => {
@@ -110,7 +112,7 @@ export default function App() {
       setView(data); setLoading(false);
     }).catch(e => { if (e.name !== 'AbortError') { setError(e.message); setLoading(false); } });
     return () => controller.abort();
-  }, [selection]);
+  }, [selection, tab]);
 
   const change = (key, value) => setSelection(current => ({ ...current, [key]: value }));
   const links = useMemo(() => usableLinks(view), [view]);
@@ -123,24 +125,27 @@ export default function App() {
   return <div className="app-shell">
     <header className="app-header"><a href="/" className="brand" aria-label="Comtrade Intelligence accueil"><img src="/mark.svg" alt=""/><span>Comtrade <strong>Intelligence</strong><small>TRADE DATA EXPLORER</small></span></a><div className="header-right"><span className="local-indicator"><span/>Environnement local</span><span className="source-pill">UN COMTRADE</span></div></header>
     <main>
-      <section className="page-heading"><div><div className="eyebrow"><span/>OBSERVATOIRE DES ÉCHANGES</div><h1>L’énergie, à travers les échanges.</h1><p>Explorer les routes commerciales. Comprendre les relations. Garder la source en vue.</p></div><CoverageBadge coverage={coverage}/></section>
-      {meta && selection && <section className="filters" aria-label="Filtres des données"><div className="filter-intro"><Icon name="layers"/><span>Votre périmètre</span></div><Filter label="Année" value={selection.year} onChange={e => change('year', e.target.value)}>{meta.years.map(y => <option key={y} value={y}>{y}</option>)}</Filter><Filter label="Produit · HS6" value={selection.product} onChange={e => change('product', e.target.value)} className="product-select">{meta.products.map(p => <option key={p.code} value={p.code}>{p.code} · {p.label || p.label_fr || p.name}</option>)}</Filter><Filter label="Flux déclaré" value={selection.flow} onChange={e => change('flow', e.target.value)}><option value="M">Importations</option><option value="X">Exportations</option></Filter><Filter label="Déclarant" value={selection.reporter} onChange={e => change('reporter', e.target.value)}><option value="all">Tous les déclarants disponibles</option>{meta.reporters.filter(r => Number(r.code) !== 0).map(r => <option key={r.code} value={r.code}>{r.name}</option>)}</Filter><button className="refresh-button" onClick={() => setSelection(current => ({...current}))} disabled={loading} title="Relire la base locale, sans appel Comtrade" aria-label="Actualiser la vue locale"><Icon name="refresh" size={18}/></button></section>}
-      {error && <div className="error-banner" role="alert"><Icon name="info"/><div><strong>La vue locale n’est pas disponible.</strong><p>{error}</p></div><button onClick={() => { setView(null); setAttempt(a => a + 1); }}>Réessayer</button></div>}
+      <section className="page-heading"><div><div className="eyebrow"><span/>OBSERVATOIRE DES ÉCHANGES</div><h1>L’énergie, à travers les échanges.</h1><p>Explorer les routes commerciales. Comprendre les relations. Garder la source en vue.</p></div>{tab !== 'globe' && <CoverageBadge coverage={coverage}/>}</section>
+      {meta && selection && tab !== 'globe' && <section className="filters" aria-label="Filtres des données"><div className="filter-intro"><Icon name="layers"/><span>Votre périmètre</span></div><Filter label="Année" value={selection.year} onChange={e => change('year', e.target.value)}>{meta.years.map(y => <option key={y} value={y}>{y}</option>)}</Filter><Filter label="Produit · HS6" value={selection.product} onChange={e => change('product', e.target.value)} className="product-select">{meta.products.map(p => <option key={p.code} value={p.code}>{p.code} · {p.label || p.label_fr || p.name}</option>)}</Filter><Filter label="Flux déclaré" value={selection.flow} onChange={e => change('flow', e.target.value)}><option value="M">Importations</option><option value="X">Exportations</option></Filter><Filter label="Déclarant" value={selection.reporter} onChange={e => change('reporter', e.target.value)}><option value="all">Tous les déclarants disponibles</option>{meta.reporters.filter(r => Number(r.code) !== 0).map(r => <option key={r.code} value={r.code}>{r.name}</option>)}</Filter><button className="refresh-button" onClick={() => setSelection(current => ({...current}))} disabled={loading} title="Relire la base locale, sans appel Comtrade" aria-label="Actualiser la vue locale"><Icon name="refresh" size={18}/></button></section>}
+      {error && (tab !== 'globe' || !meta) && <div className="error-banner" role="alert"><Icon name="info"/><div><strong>La vue locale n’est pas disponible.</strong><p>{error}</p></div><button onClick={() => { setView(null); setAttempt(a => a + 1); }}>Réessayer</button></div>}
       {!error && meta && !meta.years.length && <EmptyState title="La base attend sa première ingestion">Aucune période n’est encore disponible. Les visualisations apparaîtront après le chargement de données réelles.</EmptyState>}
-      {view && !error && <>
+      {view && !error && tab !== 'globe' && <>
         <section className={`metrics ${loading ? 'is-loading' : ''}`} aria-label="Indicateurs de la sélection" aria-busy={loading}>
           <Metric icon="chart" label="Valeur bilatérale observée" value={money(stats.visible_value_usd)} detail="USD courants · sélection active"/>
           <Metric icon="globe" label="Pays reliés sur la carte" value={number(geoCount)} detail={`${number(links.length)} lien${links.length > 1 ? 's' : ''} géographique${links.length > 1 ? 's' : ''}`}/>
           <Metric icon="database" label="Observations sélectionnées" value={number(stats.records)} detail={`${number(stats.missing_values)} valeur(s) manquante(s)`}/>
           <Metric icon="layers" label="Totaux Monde" value={number(view.world_totals?.length ?? 0)} detail={view.world_totals?.length ? `${money(totalWorldValue)} · agrégats séparés` : 'Aucun agrégat disponible ici'}/>
         </section>
-        <div className="view-toolbar"><div className="tabs" role="tablist" aria-label="Visualisation">{TABS.map(([id, label, icon]) => <button key={id} role="tab" id={`tab-${id}`} aria-controls={`panel-${id}`} aria-selected={tab === id} onClick={() => setTab(id)} className={tab === id ? 'active' : ''}><Icon name={icon} size={18}/>{label}</button>)}</div><div className="selection-caption"><span className="selection-dot"/>{selection.year}<span className="caption-separator">/</span>HS {selection.product}<span className="caption-separator">/</span>{selection.flow === 'M' ? 'Importations' : 'Exportations'}</div></div>
+      </>}
+      {meta && selection && <div className="view-toolbar"><div className="tabs" role="tablist" aria-label="Visualisation">{TABS.map(([id, label, icon]) => <button key={id} role="tab" id={`tab-${id}`} aria-controls={`panel-${id}`} aria-selected={tab === id} onClick={() => setTab(id)} className={tab === id ? 'active' : ''}><Icon name={icon} size={18}/>{label}</button>)}</div>{tab !== 'globe' && <div className="selection-caption"><span className="selection-dot"/>{selection.year}<span className="caption-separator">/</span>HS {selection.product}<span className="caption-separator">/</span>{selection.flow === 'M' ? 'Importations' : 'Exportations'}</div>}</div>}
+      {meta && tab === 'globe' && <section id="panel-globe" role="tabpanel" aria-labelledby="tab-globe"><GlobeWorkbench meta={meta}/></section>}
+      {view && !error && tab !== 'globe' && <>
         <section id={`panel-${tab}`} role="tabpanel" aria-labelledby={`tab-${tab}`} className={`view-content ${loading ? 'is-loading' : ''}`} aria-busy={loading}>
           {tab === 'coverage' ? <Coverage meta={meta} view={view}/> : <div className="explorer-grid"><div className={`visual-card ${tab === 'globe' ? 'globe-card' : 'network-card'}`}><div className="visual-heading"><div><div className="section-label">{tab === 'globe' ? 'UNE LECTURE GÉOGRAPHIQUE' : 'UNE LECTURE DES RELATIONS'}</div><h2>{tab === 'globe' ? 'Les routes du commerce' : 'Le réseau des partenaires'}</h2><p>{product?.label || product?.label_fr || product?.name || `Produit HS ${selection.product}`}</p></div><span className="visual-live"><span/>{selection.year}</span></div>{tab === 'globe' ? <Suspense fallback={<div className="globe-loading">Préparation du globe…</div>}><Globe view={view} selected={selected} onSelect={setSelected}/></Suspense> : <Network view={view} selected={selected} onSelect={setSelected}/>}{!links.length && <div className="no-arcs-note"><Icon name="info" size={18}/><div><strong>Aucune route bilatérale disponible</strong><span>{view.world_totals?.length ? 'Des totaux Monde sont présents. Ils ne permettent pas d’identifier un pays partenaire.' : 'Aucun lien cartographiable dans cette sélection.'}</span></div></div>}<div className="visual-footer"><div><span className="legend-line"/>{selection.flow === 'M' ? 'Partenaire → déclarant' : 'Déclarant → partenaire'}</div><span>{tab === 'globe' ? 'Glisser pour tourner · molette pour zoomer' : 'Glisser un pays · cliquer pour sélectionner'}</span></div></div><PartnerPanel view={view} selected={selected} onSelect={setSelected} onReporter={value => change('reporter', value)} reporters={meta.reporters}/></div>}
         </section>
       </>}
-      {loading && !view && !error && <div className="initial-loading" role="status"><span className="spinner"/><strong>Lecture de la base locale</strong><p>Préparation de votre périmètre d’exploration…</p></div>}
-      {loading && view && <div className="loading-chip" role="status"><span className="spinner"/>Actualisation de la sélection…</div>}
+      {loading && !view && !error && (!meta || tab !== 'globe') && <div className="initial-loading" role="status"><span className="spinner"/><strong>Lecture de la base locale</strong><p>Préparation de votre périmètre d’exploration…</p></div>}
+      {loading && view && tab !== 'globe' && <div className="loading-chip" role="status"><span className="spinner"/>Actualisation de la sélection…</div>}
     </main>
     <footer className="app-footer"><span>COMTRADE INTELLIGENCE <i>·</i> Des données traçables, des lectures explicites.</span><span>Source : UN Comtrade <i>·</i> <a href="https://www.naturalearthdata.com/about/terms-of-use/" target="_blank" rel="noreferrer">Cartographie Natural Earth</a></span></footer>
   </div>;

@@ -31,8 +31,8 @@ def build_app(destination: Path) -> Path:
     executable.write_text(body)
     executable.chmod(0o755)
     info = {"CFBundleName": "Comtrade Intelligence", "CFBundleDisplayName": "Comtrade Intelligence",
-            "CFBundleIdentifier": "local.comtrade.intelligence", "CFBundleVersion": "1.0",
-            "CFBundleShortVersionString": "1.0", "CFBundlePackageType": "APPL",
+            "CFBundleIdentifier": "local.comtrade.intelligence", "CFBundleVersion": "1.1",
+            "CFBundleShortVersionString": "1.1", "CFBundlePackageType": "APPL",
             "CFBundleExecutable": "comtrade-launch", "LSUIElement": True}
     source = ROOT / "web/public/mark.svg"
     if source.is_file():
@@ -50,9 +50,9 @@ def build_app(destination: Path) -> Path:
                         out = icons / f"icon_{size}x{size}{suffix}.png"
                         subprocess.run(["sips", "-z", str(size * scale), str(size * scale), str(png),
                                         "--out", str(out)], check=True, capture_output=True)
-                output = resources / "Comtrade.icns"
+                output = resources / "ComtradeGlobe.icns"
                 subprocess.run(["iconutil", "-c", "icns", str(icons), "-o", str(output)], check=True)
-                info["CFBundleIconFile"] = "Comtrade.icns"
+                info["CFBundleIconFile"] = "ComtradeGlobe.icns"
     with (target / "Contents/Info.plist").open("wb") as f:
         plistlib.dump(info, f)
     if "CFBundleIconFile" not in info:
